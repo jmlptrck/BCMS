@@ -1,0 +1,404 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@theme {
+    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+    --color-brand: #800020;
+    --color-brand-deep: #450a20;
+    --color-brand-secondary: #a61b3c;
+    --color-brand-gold: #d4a853;
+    --color-brand-rose: #be185d;
+    --color-royal: #2563eb;
+    --color-emerald-accent: #059669;
+    --color-violet-accent: #7c3aed;
+    --color-amber-accent: #d97706;
+    --color-teal-accent: #0d9488;
+    --color-crimson: #dc2626;
+    --color-lavender: #f3e8ff;
+    --color-indigo-accent: #4338ca;
+    --color-page: #f1f5f9;
+    --color-card: #ffffff;
+    --color-ink: #172033;
+    --color-muted: #64748b;
+    --color-edge: #e2e8f0;
+}
+
+@media screen {
+    body {
+        background: linear-gradient(135deg, #f9f1f5 0%, var(--color-page) 50%, #e9eff8 100%);
+        color: var(--color-ink);
+    }
+
+    main :is(.rounded-xl, .rounded-2xl).bg-white {
+        box-shadow: 0 6px 18px rgb(15 23 42 / 0.10), 0 2px 5px rgb(15 23 42 / 0.04);
+    }
+
+    main :is(input:not([type='checkbox']):not([type='radio']):not([type='color']), select, textarea):focus-visible {
+        outline: 2px solid var(--color-brand-secondary);
+        outline-offset: 2px;
+    }
+
+    main :is(button, a):focus-visible {
+        outline: 3px solid var(--color-brand-gold);
+        outline-offset: 2px;
+    }
+
+    main table thead { background: #f3f0f5; }
+    main table tbody tr:nth-child(even) { background-color: #f8fafc; }
+    main table tbody tr:hover { background-color: #f5edf1; }
+    main table tbody tr.case-row-selected { background-color: #fce7ef; }
+
+    main { --module-accent: var(--color-brand); }
+    main[data-module='cases'] { --module-accent: var(--color-indigo-accent); }
+    main[data-module='hearings'] { --module-accent: var(--color-royal); }
+    main[data-module='resolutions'], main[data-module='documents'] { --module-accent: var(--color-emerald-accent); }
+    main[data-module='categories'] { --module-accent: var(--color-violet-accent); }
+    main[data-module='users'] { --module-accent: var(--color-royal); }
+    main[data-module='settings'] { --module-accent: #334155; }
+
+    main[data-module='cases'] .dashboard-banner { --header-highlight: var(--color-violet-accent); }
+    main[data-module='hearings'] .dashboard-banner { --header-highlight: #0284c7; }
+    main:is([data-module='resolutions'], [data-module='documents']) .dashboard-banner { --header-highlight: var(--color-teal-accent); }
+    main[data-module='categories'] .dashboard-banner { --header-highlight: #a21caf; }
+
+    main[data-module]:not([data-module='default']) .dashboard-banner {
+        --header-start: color-mix(in srgb, var(--module-accent) 48%, #0f172a);
+        --header-middle: color-mix(in srgb, var(--module-accent) 76%, #0f172a);
+        --header-end: color-mix(in srgb, var(--header-highlight, var(--module-accent)) 75%, #0f172a);
+        --header-underline: color-mix(in srgb, var(--module-accent) 42%, white);
+    }
+
+    main h1 { letter-spacing: -0.025em; }
+    main h1::after {
+        content: '';
+        display: block;
+        width: 2.5rem;
+        height: 3px;
+        margin-top: 0.45rem;
+        border-radius: 999px;
+        background: var(--module-accent);
+    }
+    .dashboard-banner h1::after, .login-identity h1::after { background: var(--header-underline, var(--color-brand-gold)); }
+
+    main :is(button, a)[class~='bg-[#800000]'] {
+        background: linear-gradient(110deg, var(--color-brand), var(--color-brand-secondary));
+        box-shadow: 0 2px 6px rgb(15 23 42 / 0.12);
+        transition: filter 160ms ease, box-shadow 160ms ease;
+    }
+    main :is(button, a)[class~='bg-[#800000]']:hover { filter: brightness(1.1); }
+    main :is(button, a):disabled { opacity: 0.55; cursor: not-allowed; }
+    main input[type='checkbox'], main input[type='radio'] { accent-color: var(--module-accent); }
+    main :is(input, select, textarea) { transition: border-color 160ms ease, box-shadow 160ms ease; }
+    main [role='status'], main [role='alert'] { box-shadow: 0 2px 6px rgb(15 23 42 / 0.08); }
+    main [role='status'] { border-left-width: 4px; }
+    main [role='alert'] { border-left-width: 4px; }
+    .hearing-calendar-layout > * { border-top: 3px solid var(--module-accent); }
+    .hearing-details-panel { border-top-color: var(--color-teal-accent); }
+    .calendar-panel .grid-cols-7:first-of-type { background: #eff6ff; }
+    * { scrollbar-color: #cbd5e1 transparent; scrollbar-width: thin; }
+}
+
+#app-topbar {
+    background:
+        radial-gradient(ellipse at 8% 0%, rgb(252 211 145 / 0.14), transparent 42%),
+        linear-gradient(105deg, #8d0b32 0%, #62001f 52%, #300c26 100%);
+    border-bottom: 1px solid rgb(245 210 145 / 0.3);
+    box-shadow: 0 4px 14px rgb(43 8 34 / 0.2);
+}
+
+.topbar-mark {
+    color: #510b27;
+    background: linear-gradient(135deg, #fff2ce, #edbd6f);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.45), 0 2px 8px rgb(33 4 24 / 0.26);
+}
+
+#topbar-navigation {
+    scrollbar-color: rgb(252 211 145 / 0.5) transparent;
+}
+
+.topbar-link {
+    @apply inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-transparent px-2.5 text-xs font-semibold whitespace-nowrap text-rose-50 transition-colors motion-reduce:transition-none lg:min-h-11 xl:px-3 xl:text-[13px];
+}
+
+.topbar-link-icon { color: var(--topbar-icon-color, #f5d8a4); }
+
+.topbar-link:hover {
+    background: rgb(255 255 255 / 0.12);
+    color: white;
+}
+
+.topbar-action {
+    @apply min-h-11 min-w-11 border-white/15 bg-white/5;
+}
+
+.topbar-link:is([aria-current], [aria-expanded="true"], [data-active]),
+.settings-menu[open] > .topbar-action {
+    --topbar-icon-color: #58112d;
+    color: #430b23;
+    background: linear-gradient(135deg, #fff2cd, #f4d494);
+    border-color: rgb(255 245 221 / 0.65);
+    box-shadow: 0 2px 5px rgb(26 4 18 / 0.23);
+}
+
+.topbar-profile {
+    color: #fff0cc;
+    background: rgb(255 216 156 / 0.13);
+    border: 1px solid rgb(255 222 174 / 0.55);
+}
+
+.topbar-profile:is(:hover, [aria-current]) {
+    color: #430b23;
+    background: #f4d494;
+}
+
+.topbar-focus:focus-visible,
+.topbar-link:focus-visible {
+    outline: 2px solid #ffe6ad;
+    outline-offset: -2px;
+}
+
+.topbar-link:is([aria-current], [aria-expanded="true"], [data-active]):focus-visible,
+.settings-menu[open] > .topbar-action:focus-visible,
+.topbar-profile:is(:hover, [aria-current]):focus-visible {
+    outline-color: #652020;
+}
+
+.topbar-menu-link {
+    @apply flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-rose-50 hover:text-brand focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand;
+}
+
+.dashboard-banner, .login-identity {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(
+        115deg,
+        var(--header-start, var(--color-brand-deep)),
+        var(--header-middle, var(--color-brand)),
+        var(--header-end, var(--color-brand-rose))
+    );
+    box-shadow: 0 6px 18px rgb(15 23 42 / 0.10), 0 2px 5px rgb(15 23 42 / 0.04);
+}
+
+.module-header-action {
+    @apply inline-flex min-h-9 items-center rounded-xl bg-white px-4 py-2 text-sm font-semibold shadow-sm;
+    color: var(--header-start, var(--color-brand));
+}
+
+.module-header-action:hover {
+    background-color: color-mix(in srgb, var(--header-middle, var(--color-brand)) 7%, white);
+}
+
+.module-header-secondary {
+    @apply inline-flex min-h-9 items-center rounded-xl border border-white/50 px-3 py-2 text-sm font-semibold text-white hover:bg-white/10;
+}
+
+.dashboard-banner::after, .login-identity::after {
+    content: '';
+    position: absolute;
+    right: -3rem;
+    top: -7rem;
+    width: 17rem;
+    height: 17rem;
+    border: 2rem solid rgb(255 255 255 / 0.07);
+    border-radius: 50%;
+    box-shadow: 0 0 0 2rem rgb(255 255 255 / 0.04);
+    pointer-events: none;
+}
+
+.stat-card {
+    border-top: 4px solid var(--stat-color);
+    transition: box-shadow 180ms ease, transform 180ms ease;
+}
+
+.stat-icon {
+    display: grid;
+    width: 2.5rem;
+    height: 2.5rem;
+    place-items: center;
+    border-radius: 0.75rem;
+    color: var(--stat-color);
+    background: color-mix(in srgb, var(--stat-color) 12%, white);
+}
+
+html:has(.activity-drawer:modal, .confirmation-dialog:modal) { overflow: hidden; }
+
+.activity-drawer::backdrop, .confirmation-dialog::backdrop { background: rgb(15 23 42 / 0.52); }
+
+.activity-drawer[open] { animation: activity-drawer-enter 200ms ease-out; }
+
+@keyframes activity-drawer-enter {
+    from { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .activity-drawer[open] { animation: none; }
+}
+
+.activity-event-icon {
+    color: var(--activity-color, #475569);
+    background: color-mix(in srgb, var(--activity-color, #475569) 12%, white);
+}
+
+.activity-event-icon[data-tone="maroon"] { --activity-color: #800020; }
+.activity-event-icon[data-tone="blue"] { --activity-color: #1d4ed8; }
+.activity-event-icon[data-tone="orange"] { --activity-color: #b45309; }
+.activity-event-icon[data-tone="purple"] { --activity-color: #6d28d9; }
+.activity-event-icon[data-tone="green"] { --activity-color: #047857; }
+.activity-event-icon[data-tone="red"] { --activity-color: #b91c1c; }
+
+.primary-action {
+    background: linear-gradient(135deg, var(--color-brand), #a4133c);
+    box-shadow: 0 2px 5px rgb(128 0 32 / 0.22);
+    transition: filter 180ms ease, transform 180ms ease;
+}
+.primary-action:hover { filter: brightness(1.12); }
+.primary-action:active { transform: translateY(1px); }
+
+@media (prefers-reduced-motion: reduce) {
+    .stat-card, .primary-action { transition: none; }
+}
+
+.label-swatch {
+    display: inline-grid;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border: 2px solid white;
+    border-radius: 9999px;
+    color: white;
+    font-weight: 700;
+    box-shadow: 0 0 0 1px #94a3b8;
+}
+
+.label-swatch span { visibility: hidden; }
+.label-swatch[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--color-brand); }
+.label-swatch[aria-pressed='true'] span { visibility: visible; }
+.label-swatch:focus-visible { outline: 3px solid var(--color-brand-gold); outline-offset: 3px; }
+
+.hearing-calendar-layout {
+    display: grid;
+    grid-template-areas: 'scheduled' 'calendar' 'details';
+    gap: 16px;
+    width: 100%;
+    align-items: stretch;
+}
+
+.scheduled-cases-panel {
+    grid-area: scheduled;
+    min-width: 0;
+    container-type: inline-size;
+}
+
+.calendar-panel {
+    grid-area: calendar;
+    min-width: 0;
+}
+
+.hearing-details-panel {
+    grid-area: details;
+    min-width: 0;
+}
+
+.hearing-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.scheduled-hearing-card {
+    min-width: 0;
+    min-height: 84px;
+    padding: 10px;
+    text-align: left;
+    border: 1px solid color-mix(in srgb, var(--hearing-color) 34%, white);
+    border-inline-start: 3px solid var(--hearing-color);
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--hearing-color) 7%, white);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.scheduled-hearing-status {
+    color: color-mix(in srgb, var(--hearing-color) 70%, #0f172a);
+}
+
+.scheduled-hearing-card:hover,
+.scheduled-hearing-card.is-selected {
+    border-color: var(--hearing-color);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--hearing-color) 45%, transparent);
+}
+
+.scheduled-hearing-card.is-selected {
+    background: color-mix(in srgb, var(--hearing-color) 14%, white);
+}
+
+.scheduled-hearing-card:focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+}
+
+@container (min-width: 280px) {
+    .hearing-card-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1024px) {
+    .hearing-calendar-layout {
+        grid-template-columns: minmax(0, 28fr) minmax(0, 50fr) minmax(0, 22fr);
+        grid-template-areas: 'scheduled calendar details';
+    }
+
+    .scheduled-cases-panel {
+        align-self: start;
+    }
+
+    .hearing-details-panel {
+        max-height: max(24rem, calc(100dvh - 15rem));
+        align-self: start;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+    }
+}
+
+.field-invalid {
+    border-color: #b91c1c !important;
+    box-shadow: 0 0 0 1px #b91c1c;
+}
+
+.field-validation-message {
+    margin-top: 0.375rem;
+    color: #b91c1c;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+}
+
+details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.settings-menu[open] .settings-dropdown {
+    animation: settings-menu-enter 160ms ease-out;
+}
+
+@keyframes settings-menu-enter {
+    from {
+        opacity: 0;
+        translate: 0 -0.25rem;
+    }
+
+    to {
+        opacity: 1;
+        translate: 0 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .settings-menu[open] .settings-dropdown {
+        animation: none;
+    }
+}
