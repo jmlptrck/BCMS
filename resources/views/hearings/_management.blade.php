@@ -5,15 +5,12 @@
         $caseCanContinue = $hearing->case
             && $hearing->case->status !== 'For Pangkat Constitution'
             && $statusService->canScheduleHearing($hearing->case);
-        $hearingSessionHeld = $hearing->status === 'Completed'
-            || ($hearing->scheduled_at?->isPast()
-                && ! in_array($hearing->status, ['Postponed', 'Cancelled', 'No-show'], true));
+        $hearingAvailableForProceedings = ! in_array($hearing->status, ['Postponed', 'Cancelled', 'No-show'], true);
         $canAdvanceUnresolvedMediation = $hearing->case?->status === 'Under Mediation'
-            && $hearingSessionHeld
+            && $hearingAvailableForProceedings
             && ! $caseHasRecordedOutcome;
         $canEndWithoutOutcome = $caseCanContinue
             && ! $caseHasRecordedOutcome
-            && $hearingSessionHeld
             && ! in_array($hearing->status, ['Completed', 'Postponed', 'Cancelled', 'No-show'], true);
         $hasActiveConciliation = $hearing->case?->mediationSessions
             ->contains(fn ($session) => $session->hearing_type === 'Conciliation'
@@ -35,7 +32,6 @@
             <div><dt class="text-slate-500">Parties</dt><dd>{{ $hearing->case?->complainant_display_name }} / {{ $hearing->case?->respondent_display_name }}</dd></div>
             <div><dt class="text-slate-500">Schedule</dt><dd>{{ $hearing->scheduled_at?->format('M d, Y h:i A') }}</dd></div>
             <div><dt class="text-slate-500">Hearing type</dt><dd>{{ $hearing->hearing_type ?? 'Hearing' }}</dd></div>
-            <div><dt class="text-slate-500">Venue</dt><dd>{{ $hearing->location }}</dd></div>
         </dl>
         <div class="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3">
             <p class="text-xs font-semibold uppercase tracking-wide text-rose-800">Hearing status</p>
@@ -50,18 +46,16 @@
                     @php
                         $canRecordResolved = $statusService->canRecordResolution($hearing->case, true);
                         $canRecordUnresolved = $statusService->canRecordResolution($hearing->case, false);
+                        $recordableResolutionOutcome = $canRecordResolved ? '1' : '0';
                     @endphp
-                    <p class="mt-1 text-sm text-slate-600">Record the final outcome only after the hearing has taken place and the parties have reached an agreement, or the applicable final proceedings are complete.</p>
+                    <p class="mt-1 text-sm text-slate-600">Open the case-specific form to record an outcome when one is reached. Available outcomes depend on the case’s current status.</p>
                     <div class="mt-3 flex flex-wrap gap-2">
-                        @if($canRecordResolved && $hearingSessionHeld)
-                            <a href="{{ route('resolutions.create', ['case_id' => $hearing->case_id, 'successful_settlement' => '1']) }}" class="inline-flex min-h-9 items-center rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Record as Resolved</a>
-                        @endif
-                        @if($canRecordUnresolved && $hearingSessionHeld)
-                            <a href="{{ route('resolutions.create', ['case_id' => $hearing->case_id, 'successful_settlement' => '0']) }}" class="inline-flex min-h-9 items-center rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-800">Record as Unresolved</a>
+                        @if($canRecordResolved || $canRecordUnresolved)
+                            <a href="{{ route('resolutions.create', ['case_id' => $hearing->case_id, 'successful_settlement' => $recordableResolutionOutcome]) }}" class="inline-flex min-h-9 items-center rounded-lg bg-[#800000] px-3 py-2 text-sm font-semibold text-white hover:bg-[#600000]">Record resolution</a>
                         @endif
                     </div>
-                    @unless(($canRecordResolved || $canRecordUnresolved) && $hearingSessionHeld)
-                        <p class="mt-2 text-sm text-slate-600">No final case outcome can be recorded yet. Use the next-step options below if the parties need to continue.</p>
+                    @unless($canRecordResolved || $canRecordUnresolved)
+                        <p class="mt-2 text-sm text-slate-600">No final case outcome can be recorded at this case status yet. Use the next-step options below if proceedings need to continue.</p>
                     @endunless
                 @endif
             </div>
@@ -83,10 +77,6 @@
                         <input type="hidden" name="calendar_search" value="{{ request('calendar_search') }}">
                         <input type="hidden" name="calendar_filter" value="{{ request('calendar_filter') }}">
                     @endif
-                    <label class="block text-xs font-semibold text-slate-700" for="mediation-outcome-notes">
-                        Mediation notes
-                        <textarea id="mediation-outcome-notes" name="remarks" rows="2" required class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-normal" placeholder="Record why the mediation did not reach an agreement."></textarea>
-                    </label>
                     <button type="submit" class="inline-flex min-h-9 items-center rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-100">Unresolved — proceed to Pangkat</button>
                 </form>
             </div>
@@ -99,10 +89,6 @@
                     @method('PATCH')
                     <input type="hidden" name="status" value="Pending Conciliation">
                     <input type="hidden" name="return_to_hearing" value="1">
-                    <label class="block text-xs font-semibold text-slate-700" for="pangkat-constitution-notes">
-                        Pangkat members and notes
-                        <textarea id="pangkat-constitution-notes" name="remarks" rows="3" required class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-normal" placeholder="Enter the constituted Pangkat members and relevant details."></textarea>
-                    </label>
                     <button type="submit" class="inline-flex min-h-9 items-center rounded-lg bg-violet-800 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-900">Pangkat constituted — continue to conciliation</button>
                 </form>
             </div>
@@ -131,10 +117,6 @@
                         <input type="hidden" name="calendar_search" value="{{ request('calendar_search') }}">
                         <input type="hidden" name="calendar_filter" value="{{ request('calendar_filter') }}">
                     @endif
-                    <label class="block text-xs font-semibold text-slate-700" for="hearing-session-remarks">
-                        Session notes (optional)
-                        <textarea id="hearing-session-remarks" name="remarks" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-normal" placeholder="For example: The parties need more time to reach an agreement."></textarea>
-                    </label>
                     <button type="submit" class="inline-flex min-h-9 items-center rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-semibold text-blue-950 hover:bg-blue-100">End hearing — no case outcome</button>
                 </form>
             </div>

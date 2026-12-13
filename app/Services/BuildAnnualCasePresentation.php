@@ -2,8 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\CaseDocument;
 use App\Models\CaseModel;
 use App\Models\SystemSetting;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class BuildAnnualCasePresentation
 {
@@ -19,20 +22,30 @@ class BuildAnnualCasePresentation
             ->whereYear('complaint_date', $year)
             ->with([
                 'category',
+                'certificates:id,case_id,template_snapshot,status,prepared_at',
                 'creator',
+                'complainant:id,full_name',
+                'respondents:id,full_name',
                 'parties.resident',
                 'mediationSessions',
                 'resolution',
                 'outcomes',
                 'referrals',
-                'documents',
+                'documents:id,case_id,hearing_id,party_id,type,revision,status,snapshot,created_at',
                 'updates.user',
             ])
             ->orderBy('complaint_date')
             ->orderBy('case_number')
-            ->get();
+            ->lazy(100);
 
-        $records = $cases->map(fn (CaseModel $case): array => $this->caseRecord($case))->all();
+        $records = [];
+        foreach ($cases->chunk(100) as $chunk) {
+            $attempts = DB::table('summons_services')->whereIntegerInRaw('case_id', $chunk->pluck('id')->all())
+                ->orderBy('id')->get(['id', 'case_id', 'hearing_id', 'party_id'])->groupBy('case_id');
+            foreach ($chunk as $case) {
+                $records[] = $this->caseRecord($case, $attempts->get($case->id, collect()));
+            }
+        }
         $categories = collect($records)->countBy('category')->sortKeys()->all();
 
         return [
@@ -56,14 +69,15 @@ class BuildAnnualCasePresentation
     /**
      * @return array<string, mixed>
      */
-    private function caseRecord(CaseModel $case): array
+    private function caseRecord(CaseModel $case, Collection $serviceAttempts): array
     {
         $hearings = $case->mediationSessions
             ->sortBy('scheduled_at')
             ->map(fn ($hearing): array => [
+                'id' => $hearing->id,
+                'workflow_status' => $hearing->status,
                 'type' => $hearing->hearing_type ?: 'Hearing',
                 'date' => $hearing->scheduled_at?->toIso8601String(),
-                'location' => $hearing->location,
                 'status' => $hearing->status === 'Completed'
                     ? ($case->recordedOutcomeLabel() ?? 'Awaiting outcome')
                     : $hearing->status,
@@ -86,14 +100,9 @@ class BuildAnnualCasePresentation
             'archived' => $case->trashed() || filled($case->archived_at),
             'closed_at' => $case->closed_at?->toIso8601String(),
             'outcome_label' => $case->recordedOutcomeLabel(),
-            'parties' => $case->parties
-                ->where('active', true)
-                ->sortBy(fn ($party): string => $party->role.'-'.$party->full_name)
-                ->map(fn ($party): array => [
-                    'role' => $party->role,
-                    'name' => $party->full_name ?: $party->resident?->full_name ?: 'Not recorded',
-                ])
-                ->values(),
+            'outcome_date' => $case->resolution?->settlement_date?->toDateString()
+                ?? $case->outcomes->sortByDesc('outcome_date')->first()?->outcome_date?->toDateString(),
+            'parties' => $this->packetParties($case),
             'first_recorded_hearing_at' => $hearings->first()['date'] ?? null,
             'hearings' => $hearings,
             'resolution' => $case->resolution ? [
@@ -122,12 +131,18 @@ class BuildAnnualCasePresentation
                     'completed_at' => $referral->completed_at?->toIso8601String(),
                 ])
                 ->values(),
+            'service_attempts' => $serviceAttempts->values(),
+            'certificate_forms' => $this->certificateForms($case),
+            'applicable_documents' => $this->applicableDocuments($case, $serviceAttempts),
             'documents' => $case->documents
                 ->sortBy(fn ($document): string => $document->type.'-'.$document->revision)
                 ->map(fn ($document): array => [
                     'id' => $document->id,
                     'type' => $document->type,
                     'revision' => $document->revision,
+                    'revision_series' => $document->revisionSeriesKey(),
+                    'recipient' => $document->snapshot['recipient'] ?? null,
+                    'hearing_at' => $document->snapshot['hearing_at'] ?? null,
                     'status' => $document->status,
                     'prepared_at' => $document->created_at?->toIso8601String(),
                 ])
@@ -141,5 +156,108 @@ class BuildAnnualCasePresentation
                 ])
                 ->values(),
         ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function certificateForms(CaseModel $case): array
+    {
+        $forms = [];
+        $eligibility = app(CfaEligibilityService::class);
+        foreach (CfaEligibilityService::TYPES as $type => $label) {
+            $forms[$type] = ['type' => $type, 'label' => $label, 'status' => 'Not Prepared', 'eligible' => $eligibility->review($case, $type)['eligible_for_review'], 'draft_payload' => base64_encode(gzdeflate(json_encode(app(CaseDocumentDrafts::class)->payload($case, $type), JSON_THROW_ON_ERROR)))];
+        }
+        foreach ($case->certificates->sortBy('id') as $certificate) {
+            $metadata = json_decode((string) $certificate->template_snapshot, true);
+            $type = $metadata['certificate_type'] ?? 'unsuccessful_conciliation';
+            if ($certificate->status === 'Eligibility Reviewed') {
+                $forms[$type] ??= ['type' => $type, 'label' => CfaEligibilityService::TYPES[$type] ?? $type, 'status' => 'Not Prepared'];
+
+                continue;
+            }
+            $forms[$type] = [
+                'type' => $type, 'label' => CfaEligibilityService::TYPES[$type] ?? $type, 'kind' => 'certificate', 'status' => $certificate->status, 'id' => $certificate->id,
+                'prepared_at' => $certificate->prepared_at?->toIso8601String(),
+            ];
+        }
+
+        return array_values($forms);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function applicableDocuments(CaseModel $case, Collection $serviceAttempts): array
+    {
+        $existing = $case->documents->sortByDesc('revision')->unique(fn ($document) => $document->revisionSeriesKey());
+        $items = [];
+        $add = function (string $type, string $label, ?int $hearingId = null, ?int $partyId = null, ?int $serviceId = null, ?string $recipient = null) use (&$items, $existing, $case): void {
+            $key = CaseDocument::seriesKey($type, $hearingId, $partyId, $serviceId);
+            $prepared = $existing->first(fn ($document) => $document->revisionSeriesKey() === $key);
+            $items[$key] = ['type' => $type, 'label' => $label, 'kind' => 'document', 'status' => $prepared?->status ?? 'Not Prepared', 'id' => $prepared?->id, 'revision' => $prepared?->revision, 'prepared_at' => $prepared?->created_at?->toIso8601String(), 'recipient' => $recipient];
+            if (! $prepared) {
+                $party = $case->parties->firstWhere('full_name', $recipient);
+                $items[$key]['draft_payload'] = base64_encode(gzdeflate(json_encode(app(CaseDocumentDrafts::class)->payload($case, $type, array_filter(['hearing_id' => $hearingId, 'party_id' => $party?->id])), JSON_THROW_ON_ERROR)));
+            }
+        };
+
+        $add('reklamo', 'Reklamo');
+        foreach ($case->mediationSessions as $hearing) {
+            if ($hearing->status !== 'Cancelled') {
+                $add('notice', 'Pahibalo sa Husay', $hearing->id);
+                foreach ($case->parties->where('role', 'respondent')->where('active', true) as $party) {
+                    $add('summons', 'Summons', $hearing->id, $party->id, null, $party->full_name);
+                    $add('return', "Officer's Return", $hearing->id, $party->id, null, $party->full_name);
+                }
+            }
+            if ($hearing->hearing_type === 'Conciliation' && ! in_array($hearing->status, ['Cancelled', 'Postponed', 'No-show', 'Completed'], true)) {
+                $add('conciliation_notice', 'Notice of Hearing (Conciliation Proceedings)', $hearing->id);
+            }
+        }
+        foreach ($serviceAttempts as $attempt) {
+            $recipient = $case->parties->firstWhere('id', $attempt->party_id)?->full_name;
+            $add('return', "Officer's Return", (int) $attempt->hearing_id, (int) $attempt->party_id, (int) $attempt->id, $recipient);
+        }
+        if ($case->resolution?->successful_settlement && filled($case->resolution?->settlement_agreement)) {
+            $add('settlement', 'Malinawong Kasabutan');
+        }
+        foreach (CaseDocumentService::TYPES as $type => $label) {
+            if (! collect($items)->contains('type', $type)) {
+                $add($type, $label);
+            }
+        }
+        foreach ($this->certificateForms($case) as $form) {
+            $items['cfa-'.$form['type']] = [...$form, 'kind' => 'certificate'];
+        }
+        foreach ($existing as $document) {
+            $key = $document->revisionSeriesKey();
+            $items[$key] ??= ['type' => $document->type, 'label' => CaseDocumentService::TYPES[$document->type] ?? ucfirst(str_replace('_', ' ', $document->type)), 'kind' => 'document', 'status' => $document->status, 'id' => $document->id, 'revision' => $document->revision, 'prepared_at' => $document->created_at?->toIso8601String(), 'recipient' => $document->snapshot['recipient'] ?? null];
+        }
+
+        return array_values($items);
+    }
+
+    /** @return list<array{role: string, name: string, id?: int}> */
+    private function packetParties(CaseModel $case): array
+    {
+        $parties = [];
+        foreach (['complainant', 'respondent'] as $role) {
+            $activeParties = $case->parties->where('active', true)->where('role', $role);
+            $names = $activeParties->map(fn ($party) => $party->full_name ?: $party->resident?->full_name)
+                ->filter()->sort();
+            if ($names->isEmpty()) {
+                $savedName = $case->{$role.'_name'};
+                $names = filled($savedName) ? collect([$savedName]) : match ($role) {
+                    'complainant' => collect([$case->complainant?->full_name])->filter(),
+                    'respondent' => $case->respondents->pluck('full_name')->filter(),
+                };
+            }
+            foreach ($names as $nameIndex => $name) {
+                $entry = ['role' => $role, 'name' => $name];
+                if (isset($activeParties[$nameIndex]) && filled($activeParties[$nameIndex]->full_name ?: $activeParties[$nameIndex]->resident?->full_name)) {
+                    $entry['id'] = $activeParties[$nameIndex]->id;
+                }
+                $parties[] = $entry;
+            }
+        }
+
+        return $parties;
     }
 }

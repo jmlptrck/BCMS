@@ -11,6 +11,7 @@ use App\Services\CaseDocumentWording;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -39,6 +40,45 @@ class ComplaintDocumentsTest extends TestCase
         $this->assertStringContainsString('Fictional Official', $document->html);
         $this->assertSame('Received', $case->fresh()->status);
         $this->get(route('cases.show', $case))->assertOk()->assertSee('tab-documents', false);
+    }
+
+    public function test_summons_prepares_a_printable_blank_return_and_edits_preserve_both_originals(): void
+    {
+        $case = $this->registerComplaint();
+        $hearing = $this->hearing($case);
+        $party = $case->parties()->where('role', 'respondent')->sole();
+        $selection = ['party_id' => $party->id, 'hearing_id' => $hearing->id];
+        $summons = $this->prepare($case, 'summons', $selection);
+        $return = $case->documents()->where('type', 'return')->sole();
+        self::assertSame($summons->id, $return->snapshot['source_summons_id']);
+        self::assertSame($selection, $return->only(['party_id', 'hearing_id']));
+        self::assertNull($return->snapshot['service']);
+        self::assertStringContainsString($party->full_name, $return->html);
+        $this->get(route('cases.documents.show', [$case, $summons, 'paired' => 1]))->assertOk()
+            ->assertViewHas('previewHtml', fn (string $html): bool => substr_count($html, '<section class="bundle-page') === 2);
+        $this->get(route('cases.documents.show', [$case, $return]))->assertOk()->assertViewHas('previewHtml', $return->html);
+        $this->activity($case, $summons, 'Issued');
+        $resolution = $case->resolution()->create(['successful_settlement' => true, 'final_resolution' => 'Original terms',
+            'settlement_date' => '2026-11-28', 'recorded_by' => auth()->id()]);
+        $originalHearing = $hearing->fresh()->getAttributes();
+        $originalResolution = $resolution->fresh()->getAttributes();
+        $caseData = $case->only(['category_id', 'complainant_name', 'complaint_description']);
+        $this->put(route('cases.update', $case), $caseData + ['respondent_name' => 'Corrected respondent',
+            'complaint_date' => '2026-11-22', 'requested_relief' => 'Corrected relief'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        self::assertSame($originalHearing, $hearing->fresh()->getAttributes());
+        self::assertSame($originalResolution, $resolution->fresh()->getAttributes());
+        self::assertSame($summons->html, $summons->fresh()->html);
+        self::assertSame($return->html, $return->fresh()->html);
+        $new = $this->prepare($case, 'summons', $selection);
+        self::assertSame('Corrected respondent', $new->snapshot['recipient']);
+        self::assertSame('Corrected relief', $new->snapshot['relief']);
+        self::assertSame('2026-11-22', $new->snapshot['complaint_date']);
+        self::assertSame('2026-11-22 00:00:00', $new->snapshot['received_at']);
+        $this->assertDatabaseHas('case_updates', ['case_id' => $case->id, 'type' => 'case', 'user_id' => auth()->id()]);
+        $this->getJson(route('activities.index', ['type' => 'case']))->assertOk()->assertSee('Case information updated');
+        $viewer = User::factory()->create(['role' => 'Lupon Member', 'status' => 'Active']);
+        $this->actingAs($viewer)->get(route('cases.edit', $case))->assertForbidden();
+        $this->put(route('cases.update', $case), $caseData)->assertForbidden();
     }
 
     public function test_required_primary_parties_and_invalid_additional_parties_are_rejected(): void
@@ -81,6 +121,104 @@ class ComplaintDocumentsTest extends TestCase
         $this->assertStringNotContainsString('Fictional activity confirmation', $notice->fresh()->html);
     }
 
+    #[TestWith(['notice'])]
+    #[TestWith(['conciliation_notice'])]
+    #[TestWith(['summons'])]
+    #[TestWith(['return'])]
+    #[TestWith(['settlement'])]
+    public function test_requested_document_preparation_opens_with_that_document_first(string $type): void
+    {
+        $case = $this->registerComplaint();
+
+        $response = $this->get(route('cases.show', [$case, 'document' => $type]));
+
+        $response->assertOk();
+
+        $content = $response->getContent();
+        $selectedDocumentPosition = strpos($content, 'id="prepare-'.$type.'"');
+        $defaultDocumentPosition = strpos($content, 'id="prepare-reklamo"');
+
+        $this->assertNotFalse($selectedDocumentPosition);
+        $this->assertNotFalse($defaultDocumentPosition);
+        $this->assertLessThan($defaultDocumentPosition, $selectedDocumentPosition);
+    }
+
+    public function test_conciliation_notice_uses_pangkat_hearing_and_records_both_party_notification(): void
+    {
+        $case = $this->registerComplaint(true);
+        $hearing = $this->hearing($case, 'Conciliation');
+        $chairperson = 'Fictional Pangkat Chairperson';
+
+        $notice = $this->prepare($case, 'conciliation_notice', [
+            'hearing_id' => $hearing->id,
+            'pangkat_chairperson_name' => $chairperson,
+        ]);
+
+        $this->assertSame('conciliation_notice', $notice->type);
+        $this->assertSame($hearing->id, $notice->hearing_id);
+        $this->assertSame($chairperson, $notice->snapshot['pangkat_chairperson_name']);
+        $this->assertStringContainsString('NOTICE OF HEARING', $notice->html);
+        $this->assertStringContainsString('(CONCILIATION PROCEEDINGS)', $notice->html);
+        $this->assertStringContainsString('Fictional Second Complainant', $notice->html);
+        $this->assertStringContainsString('Fictional Second Respondent', $notice->html);
+        $this->assertStringContainsString('Fictional Pangkat Chairperson', $notice->html);
+        $this->assertStringContainsString('KP #12', $notice->html);
+
+        $this->activity($case, $notice, 'Issued');
+        $this->activity($case, $notice, 'Received');
+
+        $receivedNotice = $case->documents()->where('type', 'conciliation_notice')->latest('revision')->firstOrFail();
+        $this->assertSame('Received', $receivedNotice->status);
+        $this->assertSame('Fictional activity confirmation', $receivedNotice->snapshot['receipt']['details']);
+        $this->assertDatabaseHas('case_updates', [
+            'case_id' => $case->id,
+            'type' => 'document',
+            'message' => 'Notice of Hearing (Conciliation Proceedings) revision 1: Issued explicitly recorded.',
+        ]);
+        $this->assertSame('Received', $case->fresh()->status);
+    }
+
+    public function test_conciliation_notice_rejects_mediation_schedule_and_missing_pangkat_chairperson(): void
+    {
+        $case = $this->registerComplaint();
+        $mediation = $this->hearing($case);
+        $conciliation = $this->hearing($case, 'Conciliation');
+        $payload = [
+            'type' => 'conciliation_notice',
+            'prepared_date' => '2026-11-28',
+            'hearing_id' => $mediation->id,
+            'pangkat_chairperson_name' => 'Fictional Pangkat Chairperson',
+            ...$this->languageSelection(),
+        ];
+
+        $this->post(route('cases.documents.store', $case), $payload)->assertSessionHasErrors('hearing_id');
+        $this->post(route('cases.documents.store', $case), [
+            ...$payload,
+            'hearing_id' => $conciliation->id,
+            'pangkat_chairperson_name' => '',
+        ])->assertSessionHasErrors('pangkat_chairperson_name');
+
+        $this->assertDatabaseCount('case_documents', 0);
+    }
+
+    public function test_users_without_hearing_permission_cannot_prepare_conciliation_notices(): void
+    {
+        $case = $this->registerComplaint();
+        $hearing = $this->hearing($case, 'Conciliation');
+        Config::set('barangay.roles.Document Clerk', ['manage_cases']);
+        $user = User::factory()->create(['role' => 'Document Clerk', 'status' => 'Active']);
+
+        $this->actingAs($user)->post(route('cases.documents.store', $case), [
+            'type' => 'conciliation_notice',
+            'prepared_date' => '2026-11-28',
+            'hearing_id' => $hearing->id,
+            'pangkat_chairperson_name' => 'Fictional Pangkat Chairperson',
+            ...$this->languageSelection(),
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('case_documents', 0);
+    }
+
     public function test_service_attempts_and_officers_return_use_only_recorded_facts(): void
     {
         $case = $this->registerComplaint();
@@ -91,11 +229,12 @@ class ComplaintDocumentsTest extends TestCase
         $this->post($url, ['status' => 'Pending'])->assertSessionHasErrors('service');
         $this->activity($case, $summons, 'Issued');
         $this->post($url, ['status' => 'Pending'])->assertSessionHasNoErrors();
-        $this->post($url, ['status' => 'Unsuccessful', 'attempted_at' => '2026-11-26 09:00:00', 'officer' => 'Fictional Officer', 'remarks' => 'No one at the fictional address.'])->assertSessionHasNoErrors();
+        $this->post($url, ['status' => 'Unsuccessful', 'attempted_at' => '2026-11-26 09:00:00', 'officer' => 'Fictional Officer'])->assertSessionHasNoErrors();
         $this->post($url, ['status' => 'Completed', 'method' => 'dwelling', 'attempted_at' => '2026-11-27 09:00:00', 'officer' => 'Fictional Officer'])->assertSessionHasErrors('recipient');
         $this->post($url, ['status' => 'Completed', 'method' => 'dwelling', 'recipient' => 'Fictional Recipient', 'attempted_at' => '2026-11-27 09:00:00', 'officer' => 'Fictional Officer'])->assertSessionHasNoErrors();
         $attempts = DB::table('summons_services')->orderBy('id')->get();
         $this->assertCount(3, $attempts);
+        $this->assertNull($attempts[1]->remarks);
         $pendingReturn = $this->prepare($case, 'return', ['service_id' => $attempts[0]->id]);
         $this->assertStringContainsString('No completed service is recorded', $pendingReturn->html);
         $this->assertStringNotContainsString('I served this summons', $pendingReturn->html);
@@ -106,29 +245,47 @@ class ComplaintDocumentsTest extends TestCase
         $this->assertSame('Received', $case->fresh()->status);
     }
 
+    public function test_legacy_summons_can_be_previewed_with_its_existing_recorded_return(): void
+    {
+        $case = $this->registerComplaint();
+        $hearing = $this->hearing($case);
+        $party = $case->parties()->where('role', 'respondent')->sole();
+        $fields = ['hearing_id' => $hearing->id, 'party_id' => $party->id, 'revision' => 1, 'status' => 'Issued', 'prepared_by' => auth()->id()];
+        $snapshot = ['case_number' => $case->case_number, 'paper' => 'A4', 'recipient' => $party->full_name];
+        $summons = $case->documents()->create($fields + ['type' => 'summons', 'snapshot' => $snapshot, 'html' => '<main>Historical summons text</main>']);
+        $case->documents()->create($fields + ['type' => 'return',
+            'snapshot' => $snapshot + ['source_summons_id' => $summons->id, 'service' => ['id' => 7]],
+            'html' => '<main>Historical service text</main>']);
+
+        $this->get(route('cases.documents.show', [$case, $summons, 'paired' => 1]))->assertOk()
+            ->assertViewHas('previewHtml', fn (string $html): bool => str_contains($html, 'Historical summons text') && str_contains($html, 'Historical service text'));
+        $this->post(route('cases.documents.export', [$case, $summons]), ['action' => 'print', 'include_id' => $summons->id])
+            ->assertSessionHasErrors('include_id');
+    }
+
     public function test_settlement_requires_actual_terms_and_generation_does_not_close_or_settle_case(): void
     {
         $case = $this->registerComplaint(true);
         $this->post(route('cases.documents.store', $case), [
             'type' => 'settlement',
             'prepared_date' => '2026-11-28',
-            'document_language' => 'fil',
+            'document_language' => 'en',
             'document_language_confirmed' => '1',
             'settlement_attestor_role' => 'lupon_chairperson',
             'settlement_attestor_name' => 'Fictional Settlement Chair',
         ])->assertSessionHasErrors('document');
         $case->resolution()->create(['settlement_agreement' => "Fictional agreement.\nNo invented terms.", 'final_resolution' => 'Recorded agreement', 'successful_settlement' => true, 'settlement_date' => '2026-11-27']);
-        $document = $this->prepare($case, 'settlement', ['document_language' => 'fil']);
-        $this->assertStringContainsString('KASUNDUAN SA PAG-AAYOS', $document->html);
-        $this->assertStringContainsString('PAGPAPATUNAY', $document->html);
+        $document = $this->prepare($case, 'settlement', ['document_language' => 'en']);
+        $this->assertStringContainsString('AMICABLE SETTLEMENT', $document->html);
+        $this->assertStringContainsString('ATTESTATION', $document->html);
         $this->assertStringContainsString("Fictional agreement.\nNo invented terms.", $document->html);
         $this->assertStringContainsString('Fictional Second Respondent', $document->html);
-        $this->assertSame('fil', $document->snapshot['document_language']);
-        $this->assertSame('fil', $document->snapshot['settlement_language']);
+        $this->assertSame('en', $document->snapshot['document_language']);
+        $this->assertSame('en', $document->snapshot['settlement_language']);
         $this->assertSame(true, $document->snapshot['settlement_language_confirmed']);
         $this->assertSame('lupon_chairperson', $document->snapshot['settlement_attestor_role']);
         $this->assertSame('Fictional Settlement Chair', $document->snapshot['settlement_attestor_name']);
-        $this->assertStringContainsString('Tagapangulo ng Lupon', $document->html);
+        $this->assertStringContainsString('Lupon Chairperson', $document->html);
         $this->assertSame('Received', $case->fresh()->status);
         $this->assertNull($case->fresh()->closed_at);
     }
@@ -163,7 +320,7 @@ class ComplaintDocumentsTest extends TestCase
         $this->get(route('cases.show', $case))
             ->assertOk()
             ->assertSee('Document language')
-            ->assertSee('Filipino')
+            ->assertDontSee('value="fil"', false)
             ->assertSee('English')
             ->assertSee('Lupon Chairperson')
             ->assertSee('Pangkat Chairperson')
@@ -189,7 +346,7 @@ class ComplaintDocumentsTest extends TestCase
         $this->post(route('cases.documents.store', $case), [
             'type' => 'settlement',
             'prepared_date' => '2026-11-28',
-            'document_language' => 'ceb',
+            'document_language' => 'xx',
             'document_language_confirmed' => '1',
             'settlement_attestor_role' => 'unrelated_official',
             'settlement_attestor_name' => 'Fictional Official',
@@ -202,7 +359,7 @@ class ComplaintDocumentsTest extends TestCase
     }
 
     #[TestWith(['en'])]
-    #[TestWith(['fil'])]
+    #[TestWith(['ceb'])]
     public function test_all_case_document_templates_render_in_the_selected_language(string $language): void
     {
         $case = $this->registerComplaint(true);
@@ -230,23 +387,47 @@ class ComplaintDocumentsTest extends TestCase
             $this->assertStringContainsString('<html lang="'.$language.'">', $document->html);
         }
 
-        $expectedText = $language === 'en'
-            ? [
+        $expectedText = match ($language) {
+            'en' => [
                 'COMPLAINT',
                 'NOTICE OF HEARING',
                 'You are hereby summoned',
                 'I served this summons',
                 'AMICABLE SETTLEMENT',
-            ]
-            : [
+            ],
+            'fil' => [
                 'REKLAMO',
                 'PAUNAWA SA PAGDINIG',
                 'Ikaw/kayo ay inaatasang',
                 'Inihatid ko ang patawag',
                 'KASUNDUAN SA PAG-AAYOS',
-            ];
+            ],
+            default => [
+                'REKLAMO',
+                'PAHIBALO SA HUSAY',
+                'Gipatawag ka/kamo',
+                'Akong gitugyan kining patawag',
+                'MALINAWONG KASABUTAN',
+            ],
+        };
         foreach ($documents as $index => $document) {
             $this->assertStringContainsString($expectedText[$index], $document->html);
+            $this->assertStringContainsString('Republic of the Philippines<br>', $document->html);
+            $this->assertStringContainsString('Province of Davao del Sur<br>', $document->html);
+            $this->assertStringContainsString('CITY OF DIGOS<br>', $document->html);
+            $this->assertStringContainsString('Barangay of Colorado', $document->html);
+            $this->assertStringNotContainsString('OFFICE OF THE LUPONG TAGAPAMAYAPA', $document->html);
+        }
+        $recipientLabel = match ($language) {
+            'fil' => 'PARA KAY:',
+            'ceb' => 'ALANG KANG:',
+            default => 'TO:',
+        };
+        $this->assertStringContainsString($recipientLabel, $summons->html);
+        $this->assertStringContainsString('Fictional Second Respondent', $summons->html);
+        if ($language === 'ceb') {
+            $this->assertStringContainsString('<h1>SUMMONS</h1>', $summons->html);
+            $this->assertStringNotContainsString('<h1>PATAWAG</h1>', $summons->html);
         }
         $this->assertStringContainsString($language === 'en' ? 'November' : 'Nobyembre', $reklamo->html);
     }
@@ -266,30 +447,31 @@ class ComplaintDocumentsTest extends TestCase
         $this->post(route('cases.documents.export', [$case, $document]), ['action' => 'pdf'])->assertForbidden();
     }
 
-    public function test_scans_are_stored_privately_without_automatically_marking_signed(): void
+    public function test_signed_scan_upload_is_removed_but_existing_scans_remain_downloadable(): void
     {
         Storage::fake('local');
         $case = $this->registerComplaint();
         $document = $this->prepare($case, 'reklamo');
-        $this->post(route('cases.documents.attach', [$case, $document]), ['scan' => UploadedFile::fake()->create('fictional-signed.pdf', 10, 'application/pdf')])->assertSessionHasNoErrors();
-        $event = DB::table('document_events')->where('kind', 'Attachment')->sole();
-        $details = json_decode($event->details, true);
-        Storage::disk('local')->assertExists($details['path']);
-        $this->get(route('cases.documents.scan', [$case, $document, $event->id]))->assertOk();
-        $this->assertSame('Prepared', $document->fresh()->status);
-        $this->post(route('cases.documents.attach', [$case, $document]), ['scan' => UploadedFile::fake()->create('unsafe.html', 10, 'text/html')])->assertSessionHasErrors('scan');
-
-        $this->assertDatabaseHas('case_updates', [
-            'case_id' => $case->id,
-            'type' => 'document',
-            'message' => 'Reklamo revision 1: Scan attached.',
-            'requires_captain_review' => true,
+        $path = 'case-documents/fictional-signed.pdf';
+        Storage::disk('local')->put($path, 'Fictional PDF');
+        $eventId = DB::table('document_events')->insertGetId([
+            'case_document_id' => $document->id,
+            'kind' => 'Attachment',
+            'details' => json_encode(['path' => $path, 'name' => 'fictional-signed.pdf'], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
-        $this->actingAs(User::factory()->create(['role' => 'Barangay Captain', 'status' => 'Active']));
+
+        $this->post('/cases/'.$case->id.'/documents/'.$document->id.'/attachments', [
+            'scan' => 'unavailable upload',
+        ])->assertNotFound();
+        $this->get(route('cases.documents.scan', [$case, $document, $eventId]))->assertOk();
+        $this->assertSame('Prepared', $document->fresh()->status);
+        $secretary = User::factory()->create(['role' => 'Barangay Secretary', 'status' => 'Active']);
+        $this->actingAs($secretary);
         $this->get(route('cases.documents.show', [$case, $document]))
-            ->assertOk()->assertSee('Document preview')->assertDontSee('Attach scan');
-        $this->get(route('cases.documents.scan', [$case, $document, $event->id]))->assertOk();
-        $this->post(route('cases.documents.attach', [$case, $document]))->assertForbidden();
+            ->assertOk()->assertSee('Document preview')->assertDontSee('Attach signed scan');
+        $this->get(route('cases.documents.scan', [$case, $document, $eventId]))->assertOk();
     }
 
     public function test_native_pdf_print_and_bundle_preserve_document_and_case_status(): void
@@ -318,6 +500,16 @@ class ComplaintDocumentsTest extends TestCase
             $this->assertSame($pdf, file_get_contents($destination));
             $this->post($url, ['action' => 'print'])->assertSessionHas('success');
             $this->assertSame($pdf, $printed);
+            $return = $case->documents()->where('type', 'return')->sole();
+            $this->post(route('cases.documents.export', [$case, $return]), ['action' => 'print', 'include_id' => $summons->id])->assertSessionHas('success');
+            Http::assertSent(function (ClientRequest $request): bool {
+                if (! str_ends_with($request->url(), '/system/print-to-pdf')) {
+                    return false;
+                }
+                $html = base64_decode($request['html']);
+
+                return str_contains($html, 'SUMMONS') && str_contains($html, 'I served this summons') && strpos($html, 'SUMMONS') < strpos($html, 'I served this summons');
+            });
             Http::assertSent(fn (ClientRequest $request) => str_ends_with($request->url(), '/system/print-to-pdf') && str_contains(base64_decode($request['html']), 'COMPLAINT') && str_contains(base64_decode($request['html']), 'SUMMONS'));
             $this->assertSame('Prepared', $summons->fresh()->status);
             $this->assertSame('Received', $case->fresh()->status);
@@ -448,14 +640,17 @@ class ComplaintDocumentsTest extends TestCase
         Storage::fake('local');
         $case = $this->registerComplaint();
         $olderDocument = $this->prepare($case, 'reklamo');
-        $this->post(route('cases.documents.attach', [$case, $olderDocument]), [
-            'scan' => UploadedFile::fake()->create('fictional-signed.pdf', 10, 'application/pdf'),
-        ])->assertSessionHasNoErrors();
-        $event = DB::table('document_events')->where('case_document_id', $olderDocument->id)->where('kind', 'Attachment')->sole();
+        $eventId = DB::table('document_events')->insertGetId([
+            'case_document_id' => $olderDocument->id,
+            'kind' => 'Attachment',
+            'details' => json_encode(['path' => 'case-documents/old.pdf', 'name' => 'old.pdf'], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
         $this->prepare($case, 'reklamo');
         $this->actingAs(User::factory()->create(['role' => 'Barangay Secretary', 'status' => 'Active']));
 
-        $this->get(route('cases.documents.scan', [$case, $olderDocument, $event->id]))->assertForbidden();
+        $this->get(route('cases.documents.scan', [$case, $olderDocument, $eventId]))->assertForbidden();
     }
 
     #[TestWith(['personal', null])]
@@ -490,9 +685,15 @@ class ComplaintDocumentsTest extends TestCase
         $this->assertFalse($oldParty->fresh()->active);
         $this->assertStringContainsString('Fictional Second Respondent', $document->fresh()->html);
         $this->assertSame('Fictional Respondent', $case->fresh()->respondent_name);
+        Storage::fake();
+        Storage::put('cases/old.pdf', 'Previously stored attachment');
+        $case->update(['supporting_document_path' => 'cases/old.pdf']);
+        $data['supporting_document'] = UploadedFile::fake()->create('replacement.pdf', 8, 'application/pdf');
         $other = $this->registerComplaint();
         $data['respondents'] = [['id' => $other->parties()->where('role', 'respondent')->first()->id, 'full_name' => 'Foreign reference']];
         $this->put(route('cases.update', $case), $data)->assertSessionHasErrors('respondents');
+        $this->assertSame(['cases/old.pdf'], Storage::allFiles('cases'));
+        $this->assertSame('cases/old.pdf', $case->fresh()->supporting_document_path);
         $this->assertSame('Fictional Respondent', $case->fresh()->respondent_name);
     }
 
@@ -535,9 +736,41 @@ class ComplaintDocumentsTest extends TestCase
         return $case;
     }
 
-    private function hearing(CaseModel $case)
+    #[TestWith(['Mediation'])]
+    #[TestWith(['Conciliation'])]
+    public function test_return_is_prepared_for_each_recipient_without_recording_service(string $hearingType): void
     {
-        return $case->mediationSessions()->create(['title' => 'Fictional category', 'scheduled_at' => '2026-12-01 14:30:00', 'location' => 'Fictional hall', 'status' => 'Scheduled', 'hearing_type' => 'Mediation']);
+        $case = $this->registerComplaint(true);
+        $hearing = $this->hearing($case, $hearingType);
+        $this->get(route('cases.show', $case))->assertOk()->assertSee('Blank service details');
+        foreach ($case->parties()->where('role', 'respondent')->get() as $party) {
+            $document = $this->prepare($case, 'return', ['hearing_id' => $hearing->id, 'party_id' => $party->id]);
+            $this->assertSame($party->id, $document->party_id);
+            $this->assertSame($hearing->id, $document->hearing_id);
+            $this->assertSame($party->full_name, $document->snapshot['recipient']);
+            $this->assertNull($document->snapshot['service']);
+            $this->get(route('cases.documents.show', [$case, $document]))->assertOk();
+        }
+        $this->assertDatabaseCount('summons_services', 0);
+        $this->assertDatabaseCount('case_documents', 2);
+    }
+
+    #[TestWith(['fil'])]
+    #[TestWith(['tl'])]
+    #[TestWith(['Tagalog'])]
+    public function test_new_documents_reject_legacy_languages_but_historical_documents_remain_viewable(string $language): void
+    {
+        $case = $this->registerComplaint();
+        $document = $this->prepare($case, 'reklamo');
+        $document->update(['snapshot' => [...$document->snapshot, 'document_language' => $language], 'html' => '<p>Historical wording</p>']);
+        $this->get(route('cases.documents.show', [$case, $document]))->assertOk()->assertSee('Historical wording');
+        $this->post(route('cases.documents.store', $case), ['type' => 'reklamo', 'prepared_date' => '2026-11-28', ...$this->languageSelection($language)])->assertSessionHasErrors('document_language');
+        $this->assertDatabaseCount('case_documents', 1);
+    }
+
+    private function hearing(CaseModel $case, string $hearingType = 'Mediation')
+    {
+        return $case->mediationSessions()->create(['title' => 'Fictional category', 'scheduled_at' => '2026-12-01 14:30:00', 'status' => 'Scheduled', 'hearing_type' => $hearingType]);
     }
 
     private function prepare(CaseModel $case, string $type, array $extra = []): CaseDocument
@@ -546,9 +779,12 @@ class ComplaintDocumentsTest extends TestCase
             'settlement_attestor_role' => 'lupon_chairperson',
             'settlement_attestor_name' => 'Fictional Settlement Chair',
         ] : [];
-        $this->post(route('cases.documents.store', $case), ['type' => $type, 'prepared_date' => '2026-11-28', ...$this->languageSelection(), ...$settlementDetails, ...$extra])->assertSessionHasNoErrors()->assertRedirect();
+        $conciliationDetails = $type === 'conciliation_notice' ? [
+            'pangkat_chairperson_name' => 'Fictional Pangkat Chairperson',
+        ] : [];
+        $this->post(route('cases.documents.store', $case), ['type' => $type, 'prepared_date' => '2026-11-28', ...$this->languageSelection(), ...$settlementDetails, ...$conciliationDetails, ...$extra])->assertSessionHasNoErrors()->assertRedirect();
 
-        return $case->documents()->latest('id')->firstOrFail();
+        return $case->documents()->where('type', $type)->latest('id')->firstOrFail();
     }
 
     private function languageSelection(string $language = 'en'): array

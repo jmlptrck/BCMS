@@ -15,7 +15,10 @@ class UserController extends Controller
     {
         abort_unless(Auth::user()?->canAccess('manage_users'), 403);
 
-        $users = User::orderBy('name')->paginate(12);
+        $users = User::query()
+            ->whereIn('role', array_keys(config('barangay.roles', [])))
+            ->orderBy('name')
+            ->paginate(12);
 
         return view('users.index', compact('users'));
     }

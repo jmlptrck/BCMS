@@ -13,13 +13,20 @@
     @php
         $canManageDocument = auth()->user()->canAccess(\App\Services\CaseDocumentService::permissionForType($document->type));
     @endphp
+    @if($pairedDocument)
+        <nav aria-label="Document previews" class="flex flex-wrap gap-4 text-sm font-semibold text-[#800000] underline">
+            <a href="{{ route('cases.documents.show', [$case, $document]) }}">This document</a>
+            <a href="{{ route('cases.documents.show', [$case, $pairedDocument]) }}">{{ \App\Services\CaseDocumentService::TYPES[$pairedDocument->type] }}</a>
+            <a href="{{ route('cases.documents.show', [$case, $document, 'paired' => 1]) }}">Preview Summons and Officer's Return together</a>
+        </nav>
+    @endif
     @if($canManageDocument)
     <form method="POST" action="{{ route('cases.documents.export', [$case, $document]) }}" class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
         @csrf
         <p class="w-full text-sm text-slate-600">The desktop Print and Save as PDF actions are added to this document’s activity and the system activity log automatically. Printing or saving does not mark the document as issued.</p>
         <label class="text-sm">Print together with
             <select name="include_id" class="rounded-lg border border-slate-300 p-2"><option value="">This document only</option>
-                @foreach($relatedDocuments as $related)<option value="{{ $related->id }}">{{ \App\Services\CaseDocumentService::TYPES[$related->type] }}@if($canViewDocumentRevisions) r{{ $related->revision }}@endif · {{ $related->snapshot['recipient'] ?? '' }}</option>@endforeach
+                @foreach($relatedDocuments as $related)<option value="{{ $related->id }}" @selected($previewTogether && $pairedDocument->is($related))>{{ \App\Services\CaseDocumentService::TYPES[$related->type] }}@if($canViewDocumentRevisions) r{{ $related->revision }}@endif · {{ $related->snapshot['recipient'] ?? '' }}</option>@endforeach
             </select>
         </label>
         <button name="action" value="print" class="rounded-lg bg-[#800000] px-4 py-2 text-white">{{ $document->type === 'summons' ? 'Print summons' : 'Print' }}</button>
@@ -46,17 +53,17 @@
             </section>
         @endif
     @endif
-    <iframe id="document-preview" title="Document preview" sandbox="allow-same-origin allow-modals" srcdoc="{{ $document->html }}" class="w-full rounded-xl border border-slate-300 bg-white" style="height:950px"></iframe>
+    <iframe id="document-preview" title="Document preview" sandbox="allow-same-origin allow-modals" srcdoc="{{ $previewHtml }}" class="w-full rounded-xl border border-slate-300 bg-white" style="height:950px"></iframe>
     @if($canManageDocument && ! $case->closed_at && $case->status !== 'Closed' && ! $case->archived_at)
     @php
-        $next = $document->status === 'Prepared' ? (in_array($document->type, ['notice', 'summons'], true) ? 'Issued' : 'Signed') : ($document->type === 'notice' && $document->status === 'Issued' ? 'Received' : null);
+        $next = $document->status === 'Prepared' ? (in_array($document->type, ['notice', 'conciliation_notice', 'summons'], true) ? 'Issued' : 'Signed') : (in_array($document->type, ['notice', 'conciliation_notice'], true) && $document->status === 'Issued' ? 'Received' : null);
     @endphp
     @if($next)
     <form id="record-document-event" method="POST" action="{{ route('cases.documents.events', [$case, $document]) }}" class="grid scroll-mt-28 gap-3 rounded-xl border border-slate-200 bg-white p-5 md:grid-cols-2">
         @csrf<input type="hidden" name="kind" value="{{ $next }}">
         <h2 class="font-semibold md:col-span-2">Record {{ strtolower($next) }} document</h2>
         <label>Actual date and time<input type="datetime-local" name="actual_at" required class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label>
-        <label>{{ $next === 'Received' ? 'Recipient and receipt details' : 'Confirmation details' }}<textarea name="details" required maxlength="5000" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></textarea></label>
+        <label>{{ $next === 'Received' ? ($document->type === 'conciliation_notice' ? 'Parties notified and receipt details' : 'Recipient and receipt details') : 'Confirmation details' }}<textarea name="details" required maxlength="5000" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></textarea></label>
         <label class="text-sm md:col-span-2"><input type="checkbox" name="confirmed" value="1" required> I confirm this activity actually occurred and I am authorized to record it.</label>
         <button class="rounded-lg bg-[#800000] p-2 font-semibold text-white">Record {{ strtolower($next) }}</button>
     </form>
@@ -67,15 +74,12 @@
         <label>Status<select name="status" required class="mt-1 w-full rounded-lg border border-slate-300 p-2">@foreach(['Pending','Unsuccessful','Completed'] as $status)<option>{{ $status }}</option>@endforeach</select></label>
         <label>Actual attempt date and time<input type="datetime-local" name="attempted_at" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label>
         <label>Method<select name="method" class="mt-1 w-full rounded-lg border border-slate-300 p-2"><option value="">Not completed</option>@foreach(\App\Services\CaseDocumentService::METHODS as $key => $method)<option value="{{ $key }}">{{ $method }}</option>@endforeach</select></label>
-        @foreach(['recipient' => 'Recipient or representative (for dwelling/office service)', 'officer' => 'Serving officer', 'remarks' => 'Remarks (required if unsuccessful)', 'acknowledgment' => 'Actual receipt or acknowledgment information (optional)'] as $field => $label)
+        @foreach(['recipient' => 'Recipient or representative (for dwelling/office service)', 'officer' => 'Serving officer', 'acknowledgment' => 'Actual receipt or acknowledgment information (optional)'] as $field => $label)
         <label>{{ $label }}<textarea name="{{ $field }}" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></textarea></label>
         @endforeach
         <button class="rounded-lg bg-[#800000] p-2 font-semibold text-white">Record attempt</button>
     </form>
     @endif
-    <form method="POST" action="{{ route('cases.documents.attach', [$case, $document]) }}" enctype="multipart/form-data" class="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-5">
-        @csrf<label>Attach signed scan (PDF, JPG or PNG)<input type="file" name="scan" accept=".pdf,.jpg,.jpeg,.png" required class="block"></label><button class="rounded-lg border border-slate-300 px-4 py-2">Attach scan</button>
-    </form>
     @endif
     <div class="rounded-xl border border-slate-200 bg-white p-5"><h2 class="font-semibold">Document activity</h2>
         @forelse($events as $event)

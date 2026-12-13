@@ -4,9 +4,6 @@
 <div class="flex flex-col gap-4">
     @component('layouts.module-header', ['title' => 'Dashboard'])
         @slot('actions')
-            @if(auth()->user()->canAuthenticateCases())
-                <a href="{{ route('cases.index', ['scope' => 'pending-review']) }}" class="module-header-secondary">Pending review</a>
-            @endif
             <form method="GET" class="flex items-center gap-2">
                 <label for="dashboard-year" class="text-sm font-medium text-white">Year</label>
                 <select id="dashboard-year" name="year" onchange="this.form.submit()" class="rounded-xl border border-white/30 bg-white px-3 py-2 text-sm text-slate-900">
@@ -86,7 +83,6 @@
                         @endif
                         <p class="text-xs text-slate-500">{{ $hearing->hearing_type }}</p>
                         <p class="text-sm text-slate-500">{{ $hearing->scheduled_at?->format('M d, Y h:i A') }}</p>
-                        <p class="text-sm text-slate-500">{{ $hearing->location }}</p>
                     </div>
                 @empty
                     <p class="text-sm text-slate-500">No upcoming hearings.</p>

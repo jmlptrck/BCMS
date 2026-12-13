@@ -16,18 +16,14 @@ return [
             'manage_hearings',
             'manage_resolutions',
         ],
-        'Barangay Captain' => [
-            'view_cases',
-            'view_sensitive_cases',
-            'manage_categories',
-            'manage_rejected_referrals',
-        ],
         'Barangay Secretary' => [
             'manage_document_templates',
             'manage_cases',
             'view_sensitive_cases',
             'manage_hearings',
             'manage_resolutions',
+            'manage_categories',
+            'manage_rejected_referrals',
             'manage_users',
         ],
         'Lupon Member' => [

@@ -38,7 +38,6 @@
             <dl class="space-y-3 text-sm">
                 <div class="flex justify-between border-b border-slate-200 pb-2"><dt class="text-slate-500">Case</dt><dd class="font-medium text-slate-800">{{ $hearing->case?->case_number }}</dd></div>
                 <div class="flex justify-between border-b border-slate-200 pb-2"><dt class="text-slate-500">Date</dt><dd class="font-medium text-slate-800">{{ $hearing->scheduled_at?->format('M d, Y h:i A') }}</dd></div>
-                <div class="flex justify-between border-b border-slate-200 pb-2"><dt class="text-slate-500">Location</dt><dd class="font-medium text-slate-800">{{ $hearing->location }}</dd></div>
                 <div class="flex justify-between"><dt class="text-slate-500">Hearing state / recorded activity</dt><dd class="font-medium text-slate-800">{{ $hearing->displayStatus() }}</dd></div>
             </dl>
         </div>
@@ -59,36 +58,47 @@
         @php
             $mediationTimeline = $caseProcedureTimeline['mediation'];
             $conciliationTimeline = $caseProcedureTimeline['conciliation'];
+            $activeProcedureStage = match ($hearing->case?->status) {
+                'Received', 'Under Assessment', 'Pending Mediation', 'Scheduled', 'Under Mediation' => 'mediation',
+                'For Pangkat Constitution', 'Pending Conciliation', 'Under Conciliation' => 'conciliation',
+                default => null,
+            };
+            $mediationStageActive = $activeProcedureStage === 'mediation';
+            $conciliationStageActive = $activeProcedureStage === 'conciliation';
         @endphp
         <section class="rounded-2xl border border-blue-200 bg-blue-50 p-5 shadow-sm" aria-labelledby="procedure-timeline-title">
             <h2 id="procedure-timeline-title" class="text-lg font-bold text-blue-950">Procedure day tracker</h2>
             <p class="mt-1 text-sm text-blue-900">Calendar days are counted from the first scheduled mediation and recorded Pangkat constitution. This tracker does not advance case status automatically.</p>
             <div class="mt-4 grid gap-4 md:grid-cols-2">
-                <article class="rounded-xl border border-blue-200 bg-white p-4">
+                <article data-stage="mediation" data-stage-state="{{ $mediationStageActive ? 'current' : 'inactive' }}" @class(['rounded-xl border p-4', 'border-blue-300 bg-white' => $mediationStageActive, 'border-slate-200 bg-slate-100 opacity-70' => ! $mediationStageActive])>
                     <h3 class="font-semibold text-slate-900">Mediation · 15 days</h3>
-                    @if($mediationTimeline['start_date'])
-                        <p class="mt-2 text-sm text-slate-700">First scheduled mediation: {{ $mediationTimeline['start_date']->format('M d, Y') }}</p>
-                        @if($mediationTimeline['elapsed_days'] < 0)
-                            <p class="mt-1 text-sm font-semibold text-blue-800">Starts in {{ abs($mediationTimeline['elapsed_days']) }} calendar days.</p>
-                        @else
-                            <p class="mt-1 text-sm font-semibold text-blue-800">Day {{ $mediationTimeline['elapsed_days'] }} of 15.</p>
-                        @endif
-                        <p class="mt-1 text-sm text-slate-700">15-day date: {{ $mediationTimeline['deadline_date']->format('M d, Y') }}
-                            @if($mediationTimeline['days_until_deadline'] > 0)
-                                · {{ $mediationTimeline['days_until_deadline'] }} days remaining
-                            @elseif($mediationTimeline['days_until_deadline'] === 0)
-                                · due today
+                    @if($mediationStageActive)
+                        @if($mediationTimeline['start_date'])
+                            <p class="mt-2 text-sm text-slate-700">First scheduled mediation: {{ $mediationTimeline['start_date']->format('M d, Y') }}</p>
+                            @if($mediationTimeline['elapsed_days'] < 0)
+                                <p class="mt-1 text-sm font-semibold text-blue-800">Starts in {{ abs($mediationTimeline['elapsed_days']) }} calendar days.</p>
                             @else
-                                · {{ abs($mediationTimeline['days_until_deadline']) }} days past
+                                <p class="mt-1 text-sm font-semibold text-blue-800">Day {{ $mediationTimeline['elapsed_days'] }} of 15.</p>
                             @endif
-                        </p>
+                            <p class="mt-1 text-sm text-slate-700">15-day date: {{ $mediationTimeline['deadline_date']->format('M d, Y') }}
+                                @if($mediationTimeline['days_until_deadline'] > 0)
+                                    · {{ $mediationTimeline['days_until_deadline'] }} days remaining
+                                @elseif($mediationTimeline['days_until_deadline'] === 0)
+                                    · due today
+                                @else
+                                    · {{ abs($mediationTimeline['days_until_deadline']) }} days past
+                                @endif
+                            </p>
+                        @else
+                            <p class="mt-2 text-sm text-slate-600">No active mediation schedule is recorded yet.</p>
+                        @endif
                     @else
-                        <p class="mt-2 text-sm text-slate-600">No active mediation schedule is recorded yet.</p>
+                        <p class="mt-2 text-sm text-slate-600">{{ $conciliationStageActive ? 'Mediation is complete; Pangkat conciliation is now active.' : 'Mediation is not the current procedure stage.' }}</p>
                     @endif
                 </article>
-                <article class="rounded-xl border border-blue-200 bg-white p-4">
+                <article data-stage="conciliation" data-stage-state="{{ $conciliationStageActive ? 'current' : 'inactive' }}" @class(['rounded-xl border p-4', 'border-blue-300 bg-white' => $conciliationStageActive, 'border-slate-200 bg-slate-100 opacity-70' => ! $conciliationStageActive])>
                     <h3 class="font-semibold text-slate-900">Pangkat conciliation · 15–30 days</h3>
-                    @if($conciliationTimeline['start_date'])
+                    @if($conciliationStageActive && $conciliationTimeline['start_date'])
                         <p class="mt-2 text-sm text-slate-700">Pangkat constituted: {{ $conciliationTimeline['start_date']->format('M d, Y') }}</p>
                         @if($conciliationTimeline['elapsed_days'] < 0)
                             <p class="mt-1 text-sm font-semibold text-blue-800">Starts in {{ abs($conciliationTimeline['elapsed_days']) }} calendar days.</p>
@@ -111,8 +121,10 @@
                                 · {{ abs($conciliationTimeline['days_until_deadline']) }} days past
                             @endif
                         </p>
-                    @else
+                    @elseif($conciliationStageActive)
                         <p class="mt-2 text-sm text-slate-600">The conciliation period starts when Pangkat constitution is recorded.</p>
+                    @else
+                        <p class="mt-2 text-sm text-slate-600">{{ $mediationStageActive ? 'This stage becomes active after mediation moves to Pangkat conciliation.' : 'Pangkat conciliation is not the current procedure stage.' }}</p>
                     @endif
                 </article>
             </div>

@@ -48,7 +48,7 @@
         @slot('actions')
             @if(! $caseIsClosed)
                 @if(auth()->user()->canAccess('manage_cases'))
-                    <a href="{{ route('cases.edit', $case) }}" class="module-header-secondary">Edit case</a>
+                    <a href="{{ route('cases.edit', $case) }}" class="module-header-secondary">Edit Case</a>
                 @endif
                 @if(auth()->user()->canAccess('manage_hearings'))
                     @if($canScheduleHearing)
@@ -62,8 +62,6 @@
             @endif
         @endslot
     @endcomponent
-
-    @include('cases._authentication')
 
     <div class="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-5" aria-label="Case procedure progress">
         <ol class="grid grid-cols-5 gap-1">
@@ -228,9 +226,6 @@
                                 <label class="text-xs font-medium text-slate-700">Supporting document
                                     <input type="file" name="supporting_document" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
                                 </label>
-                                <label class="text-xs font-medium text-slate-700 sm:col-span-2">Remarks
-                                    <textarea name="remarks" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ old('remarks') }}</textarea>
-                                </label>
                                 <label class="text-xs font-medium text-slate-700 sm:col-span-2">Referral reason
                                     <textarea name="referral_reason" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ old('referral_reason') }}</textarea>
                                 </label>
@@ -324,10 +319,6 @@
                                     <input name="reference_number" value="{{ old('reference_number') }}" @class(['mt-1 w-full rounded-lg border px-3 py-2 text-sm', 'border-red-500' => $errors->has('reference_number'), 'border-slate-300' => ! $errors->has('reference_number')])>
                                     @error('reference_number')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
                                 </label>
-                                <label class="text-xs font-medium text-slate-700 sm:col-span-2">Remarks
-                                    <textarea name="remarks" rows="2" @class(['mt-1 w-full rounded-lg border px-3 py-2 text-sm', 'border-red-500' => $errors->has('remarks'), 'border-slate-300' => ! $errors->has('remarks')])>{{ old('remarks') }}</textarea>
-                                    @error('remarks')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
-                                </label>
                                 <div class="sm:col-span-2"><button type="submit" class="rounded-lg bg-[#800000] px-3 py-2 text-sm font-semibold text-white">Record referral</button></div>
                             </form>
                         @elseif(! $caseIsClosed)
@@ -358,21 +349,34 @@
                     <section>
                         <h2 class="font-semibold text-slate-900">Certificate to File Action</h2>
                         <p class="mt-2 text-xs leading-5 text-slate-600">{{ $cfaEligibility['reason'] }}</p>
-                        @if(auth()->user()->canManageCertificates() && ! $caseIsClosed && $cfaEligibility['eligible_for_review'])
+                        @if(auth()->user()->canManageCertificates() && ! $caseIsClosed && $case->permitsCaseProcessing())
                             @if($latestCertificate?->status === 'Eligibility Reviewed')
-                                <form method="POST" action="{{ route('cases.certificates.store', $case) }}" data-confirm="Prepare an unsuccessful conciliation CFA draft using the recorded case details?" class="mt-3 space-y-2">
+                                @php($reviewedCertificateSnapshot = json_decode((string) $latestCertificate->template_snapshot, true) ?: [])
+                                <div class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+                                    <p><strong>Selected form:</strong> {{ \App\Services\CfaEligibilityService::TYPES[$reviewedCertificateSnapshot['certificate_type'] ?? 'unsuccessful_conciliation'] ?? 'Certificate to File Action' }}</p>
+                                    @if(filled($reviewedCertificateSnapshot['basis_details'] ?? null))
+                                        <p class="mt-1 whitespace-pre-line"><strong>Supporting facts:</strong> {{ $reviewedCertificateSnapshot['basis_details'] }}</p>
+                                    @endif
+                                </div>
+                                <form method="POST" action="{{ route('cases.certificates.store', $case) }}" data-confirm="Prepare the selected CFA draft using the recorded case information?" class="mt-3 space-y-2">
                                     @csrf
-                                    <label for="certificate-type" class="block text-xs font-semibold text-slate-700">CFA document type</label>
-                                    <select id="certificate-type" name="certificate_type" required class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 sm:max-w-md">
-                                        <option value="unsuccessful_conciliation" @selected(old('certificate_type', 'unsuccessful_conciliation') === 'unsuccessful_conciliation')>Unsuccessful conciliation (no settlement)</option>
-                                    </select>
-                                    @error('certificate_type')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
-                                    <p class="text-xs leading-5 text-slate-600">Case details and recorded conciliation information will be filled in automatically. Review the preview before saving or printing.</p>
+                                    <p class="text-xs leading-5 text-slate-600">The selected form and supporting facts were saved with the eligibility review. Review the generated draft before approval or printing.</p>
                                     <button type="submit" class="rounded-lg bg-[#800000] px-3 py-2 text-sm font-semibold text-white">Prepare selected CFA</button>
                                 </form>
                             @elseif(! in_array($latestCertificate?->status, ['Draft', 'Approved'], true))
-                                <form method="POST" action="{{ route('cases.certificates.review', $case) }}" data-confirm="Record your authorized CFA eligibility review? This does not itself establish legal eligibility." class="mt-3 space-y-3">
+                                <form method="POST" action="{{ route('cases.certificates.review', $case) }}" data-confirm="Record your review of the selected CFA basis? This does not itself establish legal eligibility." class="mt-3 space-y-3">
                                     @csrf
+                                    <label for="certificate-type" class="block text-xs font-semibold text-slate-700">Choose the CFA form and basis</label>
+                                    <select id="certificate-type" name="certificate_type" required class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 sm:max-w-md">
+                                        @foreach(\App\Services\CfaEligibilityService::TYPES as $type => $label)
+                                            <option value="{{ $type }}" @selected(old('certificate_type', 'unsuccessful_conciliation') === $type)>{{ $label }}</option>
+                                        @endforeach
+                                    </select>
+                                    @error('certificate_type')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
+                                    <p class="text-xs leading-5 text-slate-600">Form 20-A: failed Pangkat conciliation. Form 20: recorded settlement with a sworn repudiation. Form 20-B: respondent willfully failed to appear before the Pangkat without justifiable reason. Confirm the supporting records before choosing a form.</p>
+                                    <label for="basis-details" class="block text-xs font-semibold text-slate-700">Supporting facts for the selected basis <span class="font-normal text-slate-500">(required for Forms 20 and 20-B)</span></label>
+                                    <textarea id="basis-details" name="basis_details" rows="4" maxlength="5000" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Form 20: who repudiated, date and grounds stated under oath before the Punong Barangay. Form 20-B: respondent, Pangkat hearing date, notice/service facts, and nonappearance without justifiable reason.">{{ old('basis_details') }}</textarea>
+                                    @error('basis_details')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
                                     <label data-validation-group="eligibility_verified" class="flex items-start gap-2 text-sm text-slate-700">
                                         <input type="checkbox" name="eligibility_verified" value="1" required @checked(old('eligibility_verified')) @class(['mt-0.5 rounded', 'border-red-500' => $errors->has('eligibility_verified'), 'border-slate-300' => ! $errors->has('eligibility_verified')])>
                                         <span>I independently verified that this case meets the applicable requirements for CFA preparation.</span>
@@ -382,13 +386,13 @@
                                     <button type="submit" class="rounded-lg border border-[#800000]/30 px-3 py-2 text-sm font-semibold text-[#800000]">Review CFA eligibility</button>
                                 </form>
                             @endif
-                        @elseif(! $caseIsClosed && ! $cfaEligibility['eligible_for_review'])
-                            <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">No CFA action is available yet. Review the procedure requirements above.</p>
+                        @elseif(! $caseIsClosed && auth()->user()->canManageCertificates())
+                            <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">This rejected complaint cannot proceed to CFA preparation.</p>
                         @elseif(! auth()->user()->canManageCertificates() && ! $caseIsClosed)
                             <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">CFA preparation and approval are restricted to authorized personnel.</p>
                         @endif
                         @if(! $cfaTemplateApproved)
-                            <p class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">No barangay-approved template is configured. Preparation will use an explicitly marked, non-official draft layout requiring barangay review.</p>
+                            <p class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">No CFA template has been confirmed yet. A certificate-authorized secretary or administrator can review and confirm the templates in Settings; no captain account is required.</p>
                         @endif
                         <div class="mt-3 space-y-2">
                             @forelse($case->certificates as $certificate)
@@ -414,7 +418,7 @@
                         <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                             <div><dt class="text-xs text-slate-500">Original outcome</dt><dd class="mt-1 font-medium text-slate-800">{{ $case->case_outcome ?: 'Not recorded' }}</dd></div>
                             <div><dt class="text-xs text-slate-500">Closure date</dt><dd class="mt-1 font-medium text-slate-800">{{ $case->closed_at?->format('M d, Y') ?: 'Date unavailable' }}</dd></div>
-                            <div class="sm:col-span-2"><dt class="text-xs text-slate-500">Closure reason and remarks</dt><dd class="mt-1 whitespace-pre-wrap break-words text-slate-700">{{ $case->closure_reason ?: 'No closure reason recorded.' }}</dd></div>
+                            <div class="sm:col-span-2"><dt class="text-xs text-slate-500">Closure reason</dt><dd class="mt-1 whitespace-pre-wrap break-words text-slate-700">{{ $case->closure_reason ?: 'No closure reason recorded.' }}</dd></div>
                             <div class="sm:col-span-2"><dt class="text-xs text-slate-500">Recorded by</dt><dd class="mt-1 text-slate-700">{{ $case->closer?->name ?: 'Former user' }}</dd></div>
                         </dl>
                     </div>
@@ -436,10 +440,6 @@
                             <label for="closure-reason" class="text-xs font-medium text-slate-700 sm:col-span-2">Closure reason
                                 <textarea id="closure-reason" name="closure_reason" rows="2" required @class(['mt-1 w-full rounded-lg border px-3 py-2 text-sm', 'border-red-500' => $errors->has('closure_reason'), 'border-slate-300' => ! $errors->has('closure_reason')])>{{ old('closure_reason') }}</textarea>
                                 @error('closure_reason')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
-                            </label>
-                            <label for="closure-remarks" class="text-xs font-medium text-slate-700 sm:col-span-2">Additional remarks
-                                <textarea id="closure-remarks" name="closure_remarks" rows="2" @class(['mt-1 w-full rounded-lg border px-3 py-2 text-sm', 'border-red-500' => $errors->has('closure_remarks'), 'border-slate-300' => ! $errors->has('closure_remarks')])>{{ old('closure_remarks') }}</textarea>
-                                @error('closure_remarks')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                             </label>
                             <div class="sm:col-span-2"><button type="submit" class="rounded-lg bg-[#800000] px-4 py-2 text-sm font-semibold text-white">Close case</button></div>
                         </form>

@@ -7,10 +7,16 @@ use App\Models\SystemSetting;
 
 class CfaEligibilityService
 {
+    public const TYPES = [
+        'unsuccessful_conciliation' => 'KP Form 20-A — Failed conciliation',
+        'repudiated_settlement' => 'KP Form 20 — Settlement repudiated',
+        'respondent_nonappearance' => 'KP Form 20-B — Respondent failed to appear before the Pangkat',
+    ];
+
     /**
      * @return array{eligible_for_review: bool, reason: string, unresolved: bool, final_conciliation_recorded: bool}
      */
-    public function review(CaseModel $case): array
+    public function review(CaseModel $case, string $certificateType = 'unsuccessful_conciliation'): array
     {
         if (! $case->permitsCaseProcessing()) {
             return [
@@ -20,86 +26,138 @@ class CfaEligibilityService
                 'final_conciliation_recorded' => false,
             ];
         }
-        $unresolved = $case->outcomes()->exists()
-            || $case->resolution()->where('successful_settlement', false)->exists()
+        $case->loadMissing(['outcomes', 'resolution', 'mediationSessions', 'updates']);
+        $unresolved = $case->outcomes->isNotEmpty()
+            || ($case->resolution && ! $case->resolution->successful_settlement && $case->resolution->successful_settlement !== null)
             || $case->case_outcome === 'Unresolved';
 
-        $finalConciliationRecorded = in_array($case->status, [
-            'Under Conciliation',
-            'For Documentation',
-        ], true)
-            || $case->mediationSessions()->whereIn('status', ['Under Conciliation', 'For Documentation'])->exists()
-            || $case->updates()
-                ->where('type', 'status')
-                ->where(function ($query): void {
-                    $query->where('message', 'like', '%to Under Conciliation.%')
-                        ->orWhere('message', 'like', '%to For Documentation.%');
-                })
-                ->exists();
+        $conciliationStatuses = ['Under Conciliation', 'For Documentation'];
+        $finalConciliationRecorded = in_array($case->status, $conciliationStatuses, true)
+            || $case->mediationSessions->whereIn('status', $conciliationStatuses)->isNotEmpty()
+            || $case->updates->where('type', 'status')->contains(fn ($update): bool => str_contains(strtolower($update->message), 'to under conciliation.')
+                || str_contains(strtolower($update->message), 'to for documentation.'));
+        $settlementRecorded = $case->resolution?->successful_settlement && $case->resolution->settlement_agreement !== null;
+        $respondentNonappearanceRecorded = $case->mediationSessions->where('hearing_type', 'Conciliation')->contains('status', 'No-show');
 
-        if (! $unresolved) {
-            return [
-                'eligible_for_review' => false,
-                'reason' => 'A recorded non-settlement outcome is required before CFA eligibility can be reviewed.',
-                'unresolved' => false,
-                'final_conciliation_recorded' => $finalConciliationRecorded,
-            ];
-        }
+        $groundAvailable = match ($certificateType) {
+            'unsuccessful_conciliation' => $unresolved && $finalConciliationRecorded,
+            'repudiated_settlement' => $settlementRecorded,
+            'respondent_nonappearance' => $respondentNonappearanceRecorded,
+            default => false,
+        };
 
-        if (! $finalConciliationRecorded) {
-            return [
-                'eligible_for_review' => false,
-                'reason' => 'The case record does not show final conciliation proceedings. Continue the applicable conciliation process before reviewing CFA eligibility.',
-                'unresolved' => true,
-                'final_conciliation_recorded' => false,
-            ];
-        }
+        $groundReason = match ($certificateType) {
+            'unsuccessful_conciliation' => ! $unresolved
+                ? 'A recorded non-settlement outcome is required for this CFA form.'
+                : 'The case record does not show final conciliation proceedings for this CFA form.',
+            'repudiated_settlement' => 'A recorded successful settlement is required before this repudiation-based CFA can be reviewed.',
+            'respondent_nonappearance' => 'Record a conciliation hearing as No-show before reviewing this CFA form.',
+            default => 'Select a supported CFA form.',
+        };
+
+        $caseIsClosed = $case->status === 'Closed' || $case->closed_at || $case->archived_at;
+        $eligible = $groundAvailable && ! $caseIsClosed;
 
         return [
-            'eligible_for_review' => $case->status !== 'Closed' && ! $case->closed_at,
-            'reason' => $case->status === 'Closed' || $case->closed_at
-                ? 'This case is closed. Certificate activity is view-only.'
-                : 'The recorded outcome and final conciliation activity are ready for an authorized eligibility review. This does not itself establish legal eligibility.',
-            'unresolved' => true,
-            'final_conciliation_recorded' => true,
+            'eligible_for_review' => $eligible,
+            'reason' => $caseIsClosed
+                ? 'This case is closed or archived. Certificate activity is view-only.'
+                : ($eligible
+                    ? 'The records support an authorized review of the selected CFA ground. This does not itself establish legal eligibility.'
+                    : $groundReason),
+            'unresolved' => $unresolved,
+            'final_conciliation_recorded' => $finalConciliationRecorded,
         ];
     }
 
     public function hasApprovedTemplate(): bool
     {
-        return trim((string) SystemSetting::value('cfa_template', '')) !== ''
-            && filter_var(SystemSetting::value('cfa_template_approved', false), FILTER_VALIDATE_BOOLEAN);
+        return filter_var(SystemSetting::value('cfa_forms_approved', false), FILTER_VALIDATE_BOOLEAN);
     }
 
-    public function draftTemplate(): string
+    public function templateForType(string $certificateType): string
     {
-        return implode("\n", [
-            'DRAFT TEMPLATE — REQUIRES REVIEW AND APPROVAL',
-            'Use the wording approved by the barangay for the applicable ground.',
-            '{{barangay_name}}',
-            '{{barangay_address}}',
+        abort_unless(array_key_exists($certificateType, self::TYPES), 422);
+
+        return trim((string) SystemSetting::value('cfa_template_'.$certificateType, ''))
+            ?: $this->draftTemplate($certificateType);
+    }
+
+    public function draftTemplate(string $certificateType = 'unsuccessful_conciliation'): string
+    {
+        $caption = [
+            'Republic of the Philippines',
+            'Province of {{province}}',
+            'CITY OF {{city}}',
+            'Barangay of {{barangay_name}}',
+            '',
+            'OFFICE OF THE LUPONG TAGAPAMAYAPA',
             '',
             'Barangay Case No. {{case_number}}',
-            'Subject: {{complaint_title}}',
-            'Complainant(s): {{complainant_name}}',
-            'Address: {{complainant_address}}',
-            'Respondent(s): {{respondent_details}}',
-            'Complaint filed: {{complaint_date}}',
+            'For: {{complaint_title}}',
             '',
-            'Final conciliation record',
-            '{{conciliation_details}}',
+            '{{complainant_name}}',
+            'Complainant/s',
             '',
-            'Outcome date: {{outcome_date}}',
-            'Ground for certification: {{grounds_for_certification}}',
-            'Date prepared: {{certificate_date}}',
+            '- against -',
             '',
-            'Authorized signatories: {{authorized_signatories}}',
+            '{{respondent_details}}',
+            'Respondent/s',
+            '',
+            'CERTIFICATION TO FILE ACTION',
+            '{{form_number}}',
+            '',
+        ];
+
+        $body = match ($certificateType) {
+            'repudiated_settlement' => [
+                'This is to certify that:',
+                '',
+                '1. There has been a personal confrontation between the parties before the Punong Barangay/Pangkat ng Tagapagkasundo.',
+                '',
+                '2. A settlement was reached.',
+                '',
+                '3. The settlement has been repudiated in a statement sworn to before the Punong Barangay by ______________________________ on the ground of ______________________________.',
+                '',
+                '4. Therefore, the corresponding complaint for the dispute may now be filed in court/government office.',
+            ],
+            'respondent_nonappearance' => [
+                'This is to certify that:',
+                '',
+                '1. There was a personal confrontation between the parties before the Punong Barangay but mediation failed.',
+                '',
+                '2. The Punong Barangay set the meeting of the parties for the constitution of the Pangkat.',
+                '',
+                '3. The respondent/s willfully failed or refused to appear without justifiable reason at the conciliation proceedings before the Pangkat.',
+                '',
+                '4. Therefore, the corresponding complaint for the dispute may now be filed in court/government office.',
+            ],
+            default => [
+                'This is to certify that:',
+                '',
+                '1. There has been a personal confrontation between the parties before the Punong Barangay but mediation failed;',
+                '',
+                '2. The Pangkat ng Tagapagkasundo was constituted but the personal confrontation before the Pangkat likewise did not result into a settlement; and',
+                '',
+                '3. Therefore, the corresponding complaint for the dispute may now be filed in court/government office.',
+            ],
+        };
+
+        $signatureTitle = $certificateType === 'repudiated_settlement' ? 'Lupon' : 'Pangkat';
+
+        return implode("\n", [
+            ...$caption,
+            ...$body,
+            '',
+            'This {{certificate_day}} day of {{certificate_month}}, {{certificate_year}}.',
             '',
             '____________________________',
-            'Certifying secretary',
+            $signatureTitle.' Secretary',
+            '',
+            'Attested'.($signatureTitle === 'Pangkat' ? ' by' : '').':',
             '',
             '____________________________',
-            'Attesting chairperson',
+            $signatureTitle.' Chairman',
         ]);
     }
 }

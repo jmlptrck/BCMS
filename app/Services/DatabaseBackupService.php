@@ -34,6 +34,10 @@ class DatabaseBackupService
         $lock = $this->lock($directory);
 
         try {
+            while (file_exists($destination)) {
+                $filename = 'bjms-'.now()->format('Ymd-His').'-'.$safeType.'-'.bin2hex(random_bytes(4)).'.bjmsbak';
+                $destination = $directory.DIRECTORY_SEPARATOR.$filename;
+            }
             $this->snapshot($databasePath, $snapshot);
             $this->encrypt($snapshot, $destination);
             $verified = $this->verify($destination);
@@ -41,7 +45,7 @@ class DatabaseBackupService
                 'id' => bin2hex(random_bytes(12)), 'filename' => $filename, 'path' => $destination,
                 'created_at' => now()->toIso8601String(), 'type' => $type, 'destination' => 'Local',
                 'size' => filesize($destination) ?: 0, 'verified' => true, 'integrity' => $verified['integrity'],
-                'encrypted' => true, 'result' => 'Successful', 'error' => null, 'user_id' => $userId,
+                'sha256' => hash_file('sha256', $destination), 'encrypted' => true, 'result' => 'Successful', 'error' => null, 'user_id' => $userId,
             ];
             $this->appendHistory($entry);
 
@@ -64,7 +68,7 @@ class DatabaseBackupService
             $this->appendHistory([
                 'id' => bin2hex(random_bytes(12)), 'filename' => $filename, 'path' => null,
                 'created_at' => now()->toIso8601String(), 'type' => $type, 'destination' => 'Local',
-                'size' => 0, 'verified' => false, 'integrity' => null, 'encrypted' => false,
+                'size' => 0, 'verified' => false, 'integrity' => null, 'sha256' => null, 'encrypted' => false,
                 'result' => 'Failed', 'error' => mb_substr($exception->getMessage(), 0, 500), 'user_id' => $userId,
             ]);
 
@@ -91,8 +95,9 @@ class DatabaseBackupService
     }
 
     /** @return array{integrity:string, tables:int, size:int, table_names:list<string>} */
-    public function verify(string $path): array
+    public function verify(string $path, ?string $expectedSha256 = null): array
     {
+        $this->assertChecksum($path, $expectedSha256);
         $temporary = $this->decrypt($path);
 
         try {
@@ -103,8 +108,9 @@ class DatabaseBackupService
     }
 
     /** @return array{integrity:string, tables:int, size:int, table_names:list<string>} */
-    public function restore(string $path, int $userId): array
+    public function restore(string $path, int $userId, ?string $expectedSha256 = null): array
     {
+        $this->assertChecksum($path, $expectedSha256);
         $databasePath = $this->databasePath();
         $temporary = $this->decrypt($path);
         $this->protectedBackupPaths[] = $path;
@@ -140,7 +146,7 @@ class DatabaseBackupService
                     'id' => bin2hex(random_bytes(12)), 'filename' => basename($path), 'path' => $path,
                     'created_at' => now()->toIso8601String(), 'type' => 'Restore', 'destination' => 'Local',
                     'size' => filesize($path) ?: 0, 'verified' => true, 'integrity' => $result['integrity'],
-                    'encrypted' => true, 'result' => 'Successful', 'error' => null, 'user_id' => $userId,
+                    'sha256' => hash_file('sha256', $path), 'encrypted' => true, 'result' => 'Successful', 'error' => null, 'user_id' => $userId,
                 ]);
                 @unlink($preserved);
 
@@ -214,6 +220,16 @@ class DatabaseBackupService
         $this->ensureDirectory($directory);
 
         return $directory;
+    }
+
+    private function assertChecksum(string $path, ?string $expectedSha256): void
+    {
+        if ($expectedSha256 !== null && $expectedSha256 !== '') {
+            $actualSha256 = is_file($path) ? hash_file('sha256', $path) : false;
+            if (! is_string($actualSha256) || ! hash_equals($expectedSha256, $actualSha256)) {
+                throw new RuntimeException('Backup checksum verification failed. The file may have changed since it was recorded.');
+            }
+        }
     }
 
     /** @return array{integrity:string, tables:int, size:int, table_names:list<string>} */

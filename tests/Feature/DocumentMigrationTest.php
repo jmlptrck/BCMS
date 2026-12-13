@@ -27,7 +27,7 @@ class DocumentMigrationTest extends TestCase
             'driver' => 'sqlite', 'database' => $path, 'foreign_key_constraints' => true,
         ]]);
         try {
-            $paths = collect(glob(database_path('migrations/*.php')))->reject(fn ($file) => str_contains($file, 'extend_case_parties_and_add_case_documents'))->values()->all();
+            $paths = collect(glob(database_path('migrations/*.php')))->reject(fn ($file) => str_contains($file, 'extend_case_parties_and_add_case_documents') || str_contains($file, 'remove_location_from_mediation_sessions_table'))->values()->all();
             $this->assertSame(0, Artisan::call('migrate', ['--database' => 'document_upgrade_test', '--path' => $paths, '--realpath' => true, '--force' => true]));
             $db = DB::connection('document_upgrade_test');
             $category = $db->table('case_categories')->insertGetId(['name' => 'Fictional preserved category']);
@@ -45,6 +45,7 @@ class DocumentMigrationTest extends TestCase
                 'complaint_description' => 'Preserve manual case', 'complainant_name' => 'Fictional Name, Jr.',
                 'respondent_name' => 'Fictional Second Respondent',
             ]);
+            $hearingId = $db->table('mediation_sessions')->insertGetId(['case_id' => $linked, 'title' => 'Preserved hearing', 'scheduled_at' => '2026-01-03 09:00:00', 'location' => 'Historical venue']);
             $before = $db->table('cases')->orderBy('id')->get();
             $user = User::factory()->create(['role' => 'Admin']);
             $usersBefore = $db->table('users')->orderBy('id')->get()->toJson();
@@ -72,6 +73,9 @@ class DocumentMigrationTest extends TestCase
                     $this->assertSame($value, $after->{$column});
                 }
             }
+            $this->assertFalse($db->getSchemaBuilder()->hasColumn('mediation_sessions', 'location'));
+            $this->assertSame('Preserved hearing', $db->table('mediation_sessions')->find($hearingId)->title);
+            $this->assertSame($linked, $db->table('mediation_sessions')->find($hearingId)->case_id);
             $this->assertSame(2, $db->table('cases')->count());
             $this->assertSame(4, $db->table('case_parties')->where('active', true)->count());
             $this->assertSame(1, $db->table('case_parties')->where('resident_id', $resident)->count());

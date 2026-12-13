@@ -21,4 +21,16 @@ class SystemMaintenanceAccessTest extends TestCase
             ->get(route('maintenance.index'))
             ->assertForbidden();
     }
+
+    public function test_secretary_cannot_run_database_integrity_checks(): void
+    {
+        $secretary = User::factory()->create([
+            'role' => 'Barangay Secretary',
+            'status' => 'Active',
+        ]);
+
+        $this->actingAs($secretary)
+            ->post(route('maintenance.integrity-check'))
+            ->assertForbidden();
+    }
 }

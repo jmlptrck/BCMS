@@ -56,11 +56,6 @@
             @error('hearing_type')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
         </div>
         @include('hearings._schedule-date-time', ['scheduledAt' => $scheduledDate ? \Illuminate\Support\Carbon::parse($scheduledDate)->startOfDay() : null])
-        <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700" for="hearing-location">Location</label>
-            <input id="hearing-location" name="location" value="{{ old('location') }}" @class(['w-full rounded-xl border px-3 py-2.5', 'border-red-500' => $errors->has('location'), 'border-slate-300' => ! $errors->has('location')]) required>
-            @error('location')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
-        </div>
         <div class="md:col-span-2">
             <button type="submit" class="rounded-xl bg-[#800000] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#600000]">Save hearing</button>
         </div>

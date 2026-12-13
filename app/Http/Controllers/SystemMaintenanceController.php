@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\DatabaseBackupService;
+use App\Services\DatabaseIntegrityCheckService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -18,7 +19,7 @@ use Throwable;
 
 class SystemMaintenanceController extends Controller
 {
-    public function index(Request $request, DatabaseBackupService $backups): View
+    public function index(Request $request, DatabaseBackupService $backups, DatabaseIntegrityCheckService $integrityChecks): View
     {
         $this->authorizeAdmin($request);
         $path = $backups->databasePath();
@@ -49,6 +50,7 @@ class SystemMaintenanceController extends Controller
         $lastExternalBackup = collect($allHistory)->first(fn (array $item): bool => ($item['destination'] ?? '') !== 'Local' && ($item['result'] ?? '') === 'Successful');
         $lastAutomaticBackup = collect($allHistory)->first(fn (array $item): bool => str_starts_with((string) ($item['type'] ?? ''), 'Automatic') && ($item['result'] ?? '') === 'Successful');
         $externalOverdue = $externalPath !== '' && (! $lastExternalBackup || ! isset($lastExternalBackup['created_at']) || Carbon::parse($lastExternalBackup['created_at'])->lt(now()->subDays(7)));
+        $integrityReport = $integrityChecks->latest();
 
         return view('maintenance.index', [
             'databasePath' => $path,
@@ -63,9 +65,24 @@ class SystemMaintenanceController extends Controller
             'dailyTime' => $dailyTime,
             'externalPath' => $externalPath,
             'externalOverdue' => $externalOverdue,
-            'lastIntegrity' => collect($allHistory)->first(fn (array $item): bool => ($item['integrity'] ?? '') === 'ok'),
+            'lastIntegrity' => $integrityReport ? ['created_at' => $integrityReport['completed_at'] ?? null] : null,
+            'integrityReport' => $integrityReport,
             'filter' => $filter,
         ]);
+    }
+
+    public function runIntegrityCheck(Request $request, DatabaseIntegrityCheckService $integrityChecks): RedirectResponse
+    {
+        $this->authorizeAdmin($request);
+        try {
+            $report = $integrityChecks->run((int) $request->user()->id);
+
+            return back()->with('success', 'Read-only integrity check completed: '.$report['status'].'.');
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return back()->with('error', 'The integrity check could not be completed. Check available storage and the application log.');
+        }
     }
 
     public function create(Request $request, DatabaseBackupService $backups): RedirectResponse
@@ -143,7 +160,7 @@ class SystemMaintenanceController extends Controller
         $entry = $this->findBackup($backups, $backup);
         abort_unless(($entry['result'] ?? '') === 'Successful' && ($entry['encrypted'] ?? false), 404);
         try {
-            $result = $backups->verify((string) $entry['path']);
+            $result = $backups->verify((string) $entry['path'], isset($entry['sha256']) ? (string) $entry['sha256'] : null);
 
             return back()->with('success', "Backup verified: integrity {$result['integrity']}, {$result['tables']} tables.");
         } catch (Throwable $exception) {
@@ -167,7 +184,7 @@ class SystemMaintenanceController extends Controller
         abort_unless(($entry['result'] ?? '') === 'Successful' && ($entry['encrypted'] ?? false) && is_file((string) ($entry['path'] ?? '')), 404);
 
         try {
-            $result = $backups->restore((string) $entry['path'], (int) $request->user()->id);
+            $result = $backups->restore((string) $entry['path'], (int) $request->user()->id, isset($entry['sha256']) ? (string) $entry['sha256'] : null);
 
             return redirect()->route('maintenance.index')->with('success', "Database restored and verified ({$result['tables']} tables). The encrypted pre-restore safety backup remains available in Backup History.");
         } catch (Throwable $exception) {

@@ -55,7 +55,7 @@ class CleanDatabaseCommandTest extends TestCase
         ]);
         $this->case->respondents()->attach($resident);
         $this->case->parties()->create(['resident_id' => $resident->id, 'role' => 'respondent', 'added_by' => $user->id]);
-        $hearing = $this->case->mediationSessions()->create(['title' => 'Dummy', 'scheduled_at' => now(), 'location' => 'Hall']);
+        $hearing = $this->case->mediationSessions()->create(['title' => 'Dummy', 'scheduled_at' => now()]);
         $hearing->members()->attach($user, ['attendance_status' => 'Scheduled', 'role_name' => 'Lupon Member']);
         $this->case->updates()->create(['type' => 'case', 'message' => 'Dummy history', 'user_id' => $user->id]);
         $this->case->assessments()->create(['assessment_result' => 'Accepted for KP Proceedings', 'assessment_date' => '2026-01-01', 'assessed_by' => $user->id, 'supporting_document_path' => 'assessments/dummy.txt']);

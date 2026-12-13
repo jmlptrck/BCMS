@@ -24,16 +24,16 @@ class ResolutionControllerTest extends TestCase
             'final_resolution' => 'The parties agreed to settle.',
             'settlement_date' => '2026-12-10',
             'successful_settlement' => '1',
-            'remarks' => 'Signed by both parties.',
+            'remarks' => 'This legacy field is ignored.',
         ]);
 
-        $response->assertRedirect(route('resolutions.index'))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Resolution recorded successfully.');
         $this->assertDatabaseHas('resolutions', [
             'case_id' => $case->id,
             'final_resolution' => 'The parties agreed to settle.',
             'successful_settlement' => 1,
-            'remarks' => 'Signed by both parties.',
+            'remarks' => null,
         ]);
         $this->assertDatabaseHas('cases', [
             'id' => $case->id,
@@ -77,7 +77,7 @@ class ResolutionControllerTest extends TestCase
             'referral_details' => '',
         ]);
 
-        $response->assertRedirect(route('resolutions.index'))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Resolution recorded successfully.');
         $this->assertDatabaseHas('cases', [
             'id' => $case->id,
@@ -112,7 +112,7 @@ class ResolutionControllerTest extends TestCase
             'unresolved_reason' => 'Updated non-settlement reason.',
         ]);
 
-        $response->assertRedirect(route('resolutions.index'))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Resolution recorded successfully.');
         $this->assertDatabaseCount('case_outcomes', 1);
         $this->assertDatabaseHas('case_outcomes', [
@@ -153,7 +153,7 @@ class ResolutionControllerTest extends TestCase
         $this->assertDatabaseCount('case_outcomes', 0);
     }
 
-    public function test_resolution_updates_save_remarks_and_add_history_only_when_values_change(): void
+    public function test_resolution_updates_ignore_remarks_and_add_history_only_when_values_change(): void
     {
         $user = $this->administrator();
         $case = $this->createCase('Under Mediation');
@@ -163,6 +163,8 @@ class ResolutionControllerTest extends TestCase
             'settlement_date' => '2026-12-10',
             'successful_settlement' => true,
             'recorded_by' => $user->id,
+            'remarks' => 'Historical remarks.',
+            'remarks' => 'Historical resolution remarks.',
         ]);
         $attributes = [
             'settlement_agreement' => 'Updated settlement agreement.',
@@ -176,13 +178,13 @@ class ResolutionControllerTest extends TestCase
 
         $response = $this->actingAs($user)->put(route('resolutions.update', $resolution), $attributes);
 
-        $response->assertRedirect(route('resolutions.show', $resolution))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Resolution updated successfully.');
         $this->assertDatabaseHas('resolutions', [
             'id' => $resolution->id,
             'settlement_agreement' => 'Updated settlement agreement.',
             'final_resolution' => 'Updated final resolution.',
-            'remarks' => 'Updated remarks.',
+            'remarks' => 'Historical resolution remarks.',
         ]);
         $this->assertSame('2026-12-12', $resolution->fresh()->settlement_date->toDateString());
         $this->assertDatabaseHas('cases', ['id' => $case->id, 'status' => 'Settled']);
@@ -194,7 +196,7 @@ class ResolutionControllerTest extends TestCase
         ]);
 
         $this->put(route('resolutions.update', $resolution), $attributes)
-            ->assertRedirect(route('resolutions.show', $resolution))
+            ->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'No resolution changes were needed.');
         $this->assertDatabaseCount('case_updates', 2);
     }
@@ -238,16 +240,16 @@ class ResolutionControllerTest extends TestCase
             'successful_settlement' => '0',
             'unresolved_reason' => 'The parties still have not reached an agreement.',
             'referral_details' => '',
-            'remarks' => 'Updated after referral.',
+            'remarks' => null,
         ]);
 
-        $response->assertRedirect(route('resolutions.show', $resolution))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Resolution updated successfully.');
         $this->assertDatabaseHas('resolutions', [
             'id' => $resolution->id,
             'final_resolution' => 'The matter remains unresolved.',
             'unresolved_reason' => 'The parties still have not reached an agreement.',
-            'remarks' => 'Updated after referral.',
+            'remarks' => null,
         ]);
         $this->assertDatabaseCount('case_referrals', 1);
         $this->assertDatabaseCount('case_certificates', 1);
@@ -293,6 +295,7 @@ class ResolutionControllerTest extends TestCase
             'settlement_date' => '2026-12-10',
             'successful_settlement' => true,
             'recorded_by' => $user->id,
+            'remarks' => 'Historical remarks.',
         ]);
 
         $response = $this->actingAs($user)
@@ -305,18 +308,20 @@ class ResolutionControllerTest extends TestCase
                 'successful_settlement' => '1',
                 'referral_details' => '',
                 'unresolved_reason' => '',
-                'remarks' => 'Preserved remarks.',
+                'remarks' => 'Attempted new remarks.',
             ]);
 
         $response->assertOk()
             ->assertSee('Enter a valid settlement or outcome date.')
             ->assertSee('Preserved settlement agreement.')
             ->assertSee('Preserved final resolution.')
-            ->assertSee('Preserved remarks.')
+            ->assertDontSee('name="remarks"', false)
+            ->assertDontSee('Attempted new remarks.')
             ->assertSee('not-a-date');
         $this->assertDatabaseHas('resolutions', [
             'id' => $resolution->id,
             'final_resolution' => 'Original resolution.',
+            'remarks' => 'Historical remarks.',
         ]);
         $this->assertSame('2026-12-10', $resolution->fresh()->settlement_date->toDateString());
     }
@@ -333,7 +338,7 @@ class ResolutionControllerTest extends TestCase
         ];
 
         $this->actingAs($user)->post(route('resolutions.store'), $payload)
-            ->assertRedirect(route('resolutions.index'));
+            ->assertRedirect(route('cases.open', $case));
         $this->from(route('resolutions.create'))->post(route('resolutions.store'), $payload)
             ->assertRedirect(route('resolutions.create'))
             ->assertSessionHasErrors(['case_id' => 'This case already has a resolution. Edit its existing resolution instead.']);
@@ -373,6 +378,15 @@ class ResolutionControllerTest extends TestCase
             ->assertSee($eligibleCase->case_number)
             ->assertSee('Current status: Under Mediation')
             ->assertDontSee($ineligibleCase->case_number);
+    }
+
+    public function test_resolution_records_page_hides_the_global_record_action(): void
+    {
+        $user = $this->administrator();
+
+        $this->actingAs($user)->get(route('resolutions.index'))
+            ->assertOk()
+            ->assertDontSee('Record resolution</a>', false);
     }
 
     public function test_settlement_outcome_requires_a_date_and_does_not_write_partial_records(): void
@@ -420,7 +434,6 @@ class ResolutionControllerTest extends TestCase
         $case->mediationSessions()->create([
             'title' => 'Final conciliation hearing',
             'scheduled_at' => '2026-11-20 10:00:00',
-            'location' => 'Barangay hall',
             'status' => 'Under Conciliation',
         ]);
     }

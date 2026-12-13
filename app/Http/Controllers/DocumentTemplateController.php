@@ -136,7 +136,7 @@ class DocumentTemplateController extends Controller
             'prepared_date' => '2026-01-15',
             'hearing_at' => '2026-02-20 09:00:00',
             'hearing_location' => 'Sample Barangay Hall',
-            'hearing_type' => 'Mediation',
+            'hearing_type' => $type === 'conciliation_notice' ? 'Conciliation' : 'Mediation',
             'recipient' => 'Sample Respondent',
             'recipient_address' => 'Sample Address 2',
             'service' => [
@@ -164,6 +164,7 @@ class DocumentTemplateController extends Controller
             'settlement_language_confirmed' => true,
             'settlement_attestor_name' => 'Sample Attesting Chair',
             'settlement_attestor_role' => 'lupon_chairperson',
+            'pangkat_chairperson_name' => 'Sample Pangkat Chairperson',
             'receipt' => [
                 'actual_at' => '2026-01-15 10:00:00',
                 'details' => 'Sample recipient confirmation.',

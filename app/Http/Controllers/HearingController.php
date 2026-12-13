@@ -7,6 +7,7 @@ use App\Models\CaseUpdate;
 use App\Models\MediationSession;
 use App\Services\CaseProcedureTimeline;
 use App\Services\CaseStatusService;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -18,13 +19,16 @@ class HearingController extends Controller
 {
     private const CALENDAR_FILTERS = ['all', 'upcoming', 'pending', 'overdue', 'resolved', 'unresolved', 'completed'];
 
-    public function index(CaseStatusService $statusService)
+    public function index(CaseStatusService $statusService, CaseProcedureTimeline $procedureTimeline)
     {
         $hearings = MediationSession::with(['case.complainant', 'case.category', 'case.respondents', 'case.parties', 'case.resolution', 'case.outcomes', 'members'])
             ->orderBy('scheduled_at')
             ->get();
+        $cases = $hearings->pluck('case')->filter()->unique('id')->values();
+        $procedureTimelines = $procedureTimeline->forCases(new Collection($cases->all()));
         $canManageHearings = Auth::user()?->canAccess('manage_hearings') ?? false;
-        return view('hearings.index', compact('hearings', 'canManageHearings', 'statusService'));
+
+        return view('hearings.index', compact('hearings', 'canManageHearings', 'statusService', 'procedureTimelines'));
     }
 
     public function create(Request $request, CaseStatusService $statusService)
@@ -54,7 +58,7 @@ class HearingController extends Controller
 
     public function store(Request $request, CaseStatusService $statusService)
     {
-        abort_unless($request->user()->canAccess('manage_hearings') || $request->user()->canAuthenticateCases(), 403);
+        abort_unless($request->user()->canAccess('manage_hearings'), 403);
 
         $validated = $request->validate([
             'case_id' => ['required', 'exists:cases,id'],
@@ -62,7 +66,6 @@ class HearingController extends Controller
             'scheduled_hour' => ['required', 'numeric', 'regex:/^\d{1,2}$/', 'between:1,12'],
             'scheduled_minute' => ['required', 'numeric', 'regex:/^\d{1,2}$/', 'between:0,59'],
             'scheduled_period' => ['required', 'in:AM,PM'],
-            'location' => ['required', 'string', 'max:255'],
             'hearing_type' => ['sometimes', 'required', 'in:Mediation,Conciliation'],
             'return_to_calendar' => ['nullable', 'boolean'],
             'calendar_year' => ['nullable', 'integer'],
@@ -89,12 +92,10 @@ class HearingController extends Controller
             }
 
             $hearingType = $validated['hearing_type'] ?? 'Mediation';
-            if ($case->approval_status === CaseModel::ACCEPTED) {
-                $expectedType = in_array($case->status, ['For Pangkat Constitution', 'Pending Conciliation', 'Under Conciliation', 'Unresolved'], true)
-                    ? 'Conciliation' : 'Mediation';
-                if ($hearingType !== $expectedType || $case->status === 'For Pangkat Constitution') {
-                    throw ValidationException::withMessages(['hearing_type' => 'Complete the current case stage before scheduling this hearing type.']);
-                }
+            $expectedType = in_array($case->status, ['For Pangkat Constitution', 'Pending Conciliation', 'Under Conciliation', 'Unresolved'], true)
+                ? 'Conciliation' : 'Mediation';
+            if ($hearingType !== $expectedType || $case->status === 'For Pangkat Constitution') {
+                throw ValidationException::withMessages(['hearing_type' => 'Complete the current case stage before scheduling this hearing type.']);
             }
 
             $conflictingHearing = MediationSession::query()
@@ -112,7 +113,6 @@ class HearingController extends Controller
                 'hearing_type' => $hearingType,
                 'title' => $case->category?->name ?? 'General complaint',
                 'scheduled_at' => $scheduledAt,
-                'location' => $validated['location'],
                 'status' => 'Scheduled',
                 'created_by' => Auth::id(),
             ]);
@@ -144,7 +144,7 @@ class HearingController extends Controller
             ]))->with('success', 'Hearing scheduled successfully.');
         }
 
-        return ($hearing->case?->approval_status === CaseModel::ACCEPTED
+        return ($hearing->case?->permitsCaseProcessing()
             ? redirect()->route('cases.open', $hearing->case_id)
             : redirect()->route('hearings.show', $hearing))
             ->with('success', 'Hearing scheduled successfully.');
@@ -198,7 +198,6 @@ class HearingController extends Controller
             'scheduled_hour' => ['required', 'numeric', 'regex:/^\d{1,2}$/', 'between:1,12'],
             'scheduled_minute' => ['required', 'numeric', 'regex:/^\d{1,2}$/', 'between:0,59'],
             'scheduled_period' => ['required', 'in:AM,PM'],
-            'location' => ['required', 'string', 'max:255'],
             'hearing_type' => ['required', 'in:Mediation,Conciliation'],
             'return_to_calendar' => ['nullable', 'boolean'],
             'calendar_year' => ['nullable', 'integer'],
@@ -282,7 +281,7 @@ class HearingController extends Controller
             ]))->with('success', 'Hearing updated.');
         }
 
-        if ($hearing->case?->approval_status === CaseModel::ACCEPTED) {
+        if ($hearing->case?->permitsCaseProcessing()) {
             return redirect()->route('cases.open', $hearing->case_id)->with('success', 'Hearing updated.');
         }
 
@@ -331,7 +330,7 @@ class HearingController extends Controller
             ]))->with('success', 'Hearing cancelled. The record is preserved.');
         }
 
-        return ($hearing->case?->approval_status === CaseModel::ACCEPTED
+        return ($hearing->case?->permitsCaseProcessing()
             ? redirect()->route('cases.open', $hearing->case_id)
             : redirect()->route('hearings.index'))
             ->with('success', 'Hearing cancelled. The record is preserved.');
@@ -343,7 +342,6 @@ class HearingController extends Controller
 
         $validated = $request->validate([
             'status' => ['required', Rule::in($this->hearingStatuses())],
-            'remarks' => ['nullable', 'string', 'max:5000'],
             'return_to_calendar' => ['nullable', 'boolean'],
             'return_to_hearing' => ['nullable', 'boolean'],
             'calendar_year' => ['nullable', 'integer'],
@@ -352,12 +350,6 @@ class HearingController extends Controller
             'calendar_search' => ['nullable', 'string', 'max:255'],
             'calendar_filter' => ['nullable', Rule::in(self::CALENDAR_FILTERS)],
         ]);
-
-        if (in_array($validated['status'], ['Cancelled', 'Postponed', 'No-show'], true) && blank($validated['remarks'] ?? null)) {
-            throw ValidationException::withMessages([
-                'remarks' => 'Add a reason or remark for this hearing status.',
-            ]);
-        }
 
         DB::transaction(function () use ($hearing, $validated, $statusService): void {
             $currentHearing = MediationSession::query()->lockForUpdate()->findOrFail($hearing->id);
@@ -369,15 +361,6 @@ class HearingController extends Controller
             $statusService->assertOpen($case);
 
             $nextStatus = $validated['status'];
-            if (($case->status === 'Under Mediation' && $nextStatus === 'For Pangkat Constitution')
-                || ($case->status === 'For Pangkat Constitution' && $nextStatus === 'Pending Conciliation')) {
-                if (blank($validated['remarks'] ?? null)) {
-                    throw ValidationException::withMessages([
-                        'remarks' => 'Add the mediation outcome or Pangkat constitution details before continuing.',
-                    ]);
-                }
-            }
-
             $proceedingStatuses = ['Under Mediation', 'For Pangkat Constitution', 'Pending Conciliation', 'Under Conciliation', 'For Documentation'];
             if (in_array($nextStatus, $proceedingStatuses, true)
                 && $case->status !== $nextStatus
@@ -387,16 +370,12 @@ class HearingController extends Controller
                 ]);
             }
 
-            $remarks = $validated['remarks'] ?? null;
-            $changed = $currentHearing->status !== $nextStatus || (filled($remarks) && $currentHearing->notes !== $remarks);
+            $changed = $currentHearing->status !== $nextStatus;
             if (! $changed) {
                 return;
             }
 
-            $currentHearing->update([
-                'status' => $nextStatus,
-                'notes' => filled($remarks) ? $remarks : $currentHearing->notes,
-            ]);
+            $currentHearing->update(['status' => $nextStatus]);
 
             if (in_array($nextStatus, $proceedingStatuses, true) && $case->status !== $nextStatus) {
                 $statusService->transition($case, $nextStatus, 'Hearing proceeding activity recorded.');
@@ -406,7 +385,7 @@ class HearingController extends Controller
                 'case_id' => $case->id,
                 'user_id' => Auth::id(),
                 'type' => 'hearing',
-                'message' => 'Hearing status updated to '.$nextStatus.'.'.(filled($remarks) ? ' Remarks: '.$remarks : ''),
+                'message' => 'Hearing status updated to '.$nextStatus.'.',
             ]);
         });
 
@@ -433,7 +412,7 @@ class HearingController extends Controller
                 ->with('success', $message);
         }
 
-        if ($hearing->case?->approval_status === CaseModel::ACCEPTED) {
+        if ($hearing->case?->permitsCaseProcessing()) {
             return redirect()->route('cases.open', $hearing->case_id)->with('success', 'Hearing status updated.');
         }
 

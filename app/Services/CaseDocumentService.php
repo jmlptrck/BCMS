@@ -14,6 +14,7 @@ class CaseDocumentService
     public const TYPES = [
         'reklamo' => 'Reklamo',
         'notice' => 'Pahibalo sa Husay',
+        'conciliation_notice' => 'Notice of Hearing (Conciliation Proceedings)',
         'summons' => 'Summons',
         'return' => "Officer's Return",
         'settlement' => 'Malinawong Kasabutan',
@@ -31,7 +32,7 @@ class CaseDocumentService
     public static function permissionForType(string $type): string
     {
         return match ($type) {
-            'notice', 'summons', 'return' => 'manage_hearings',
+            'notice', 'conciliation_notice', 'summons', 'return' => 'manage_hearings',
             'settlement' => 'manage_resolutions',
             default => 'manage_cases',
         };
@@ -46,20 +47,29 @@ class CaseDocumentService
             }
             $case->load(['category', 'parties', 'resolution']);
             $type = $data['type'];
+            if (! array_key_exists($data['document_language'] ?? '', config('case_document_templates.languages', []))) {
+                throw ValidationException::withMessages(['document_language' => 'The selected document language is invalid.']);
+            }
             $hearing = null;
             $party = null;
             $service = null;
             $source = null;
-            if (in_array($type, ['notice', 'summons'], true)) {
+            if (in_array($type, ['notice', 'conciliation_notice', 'summons', 'return'], true) && ! ($type === 'return' && ! empty($data['service_id']))) {
                 $hearing = $case->mediationSessions()->findOrFail($data['hearing_id'] ?? 0);
-                if ($hearing->status === 'Cancelled') {
+                if ($type === 'conciliation_notice' && in_array($hearing->status, ['Cancelled', 'Postponed', 'No-show', 'Completed'], true)) {
+                    throw ValidationException::withMessages(['hearing_id' => 'Select an upcoming conciliation hearing for this notice.']);
+                }
+                if ($type !== 'conciliation_notice' && $hearing->status === 'Cancelled') {
                     throw ValidationException::withMessages(['hearing_id' => 'Select a hearing that has not been cancelled.']);
                 }
             }
-            if ($type === 'summons') {
+            if ($type === 'conciliation_notice' && $hearing->hearing_type !== 'Conciliation') {
+                throw ValidationException::withMessages(['hearing_id' => 'Select a scheduled conciliation hearing for this notice.']);
+            }
+            if ($type === 'summons' || ($type === 'return' && empty($data['service_id']))) {
                 $party = $case->parties()->where('active', true)->where('role', 'respondent')->findOrFail($data['party_id'] ?? 0);
             }
-            if ($type === 'return') {
+            if ($type === 'return' && ! empty($data['service_id'])) {
                 $service = DB::table('summons_services')->where('case_id', $case->id)->find($data['service_id'] ?? 0);
                 if (! $service) {
                     throw ValidationException::withMessages(['service_id' => 'Select a recorded summons service attempt.']);
@@ -89,7 +99,7 @@ class CaseDocumentService
                 'received_at' => $case->received_at?->toDateTimeString(),
                 'prepared_date' => $data['prepared_date'],
                 'hearing_at' => $hearing?->scheduled_at?->toDateTimeString(),
-                'hearing_location' => $hearing?->location,
+                'hearing_location' => '',
                 'hearing_type' => $hearing?->hearing_type,
                 'recipient' => $party?->full_name,
                 'recipient_address' => $party?->address,
@@ -104,6 +114,7 @@ class CaseDocumentService
                 'city' => $get('document_city', 'Digos'),
                 'official_name' => $get('document_official_name'),
                 'official_title' => $get('document_official_title'),
+                'pangkat_chairperson_name' => $data['pangkat_chairperson_name'] ?? null,
                 'paper' => in_array($paper, ['A4', 'Letter', 'Legal', 'Folio'], true) ? $paper : 'A4',
                 'template_version' => $type === 'summons' ? 5 : 1,
             ];
@@ -121,20 +132,33 @@ class CaseDocumentService
                 $snapshot['case_number'] = $source->snapshot['case_number'];
                 $snapshot['source_summons_id'] = $source->id;
             }
-            $revision = (int) $case->documents()->where('type', $type)->max('revision') + 1;
-            $document = $case->documents()->create([
-                'hearing_id' => $hearing?->id, 'party_id' => $party?->id,
-                'type' => $type, 'revision' => $revision, 'snapshot' => $snapshot,
-                'status' => 'Prepared', 'prepared_by' => Auth::id(),
-                'html' => view('cases.documents.paper', ['s' => $snapshot, 'type' => $type])->render(),
-            ]);
-            $case->updates()->create([
-                'user_id' => Auth::id(), 'type' => 'document',
-                'message' => self::TYPES[$type].' revision '.$revision.' prepared. No case or service status was changed.',
-            ]);
+            $document = $this->saveRevision($case, $type, $snapshot, $hearing?->id, $party?->id);
+            if ($type === 'summons') {
+                $snapshot['source_summons_id'] = $document->id;
+                $snapshot['template_version'] = 1;
+                $snapshot['wording'] = $this->wording->resolve('return', $data['document_language']);
+                $this->saveRevision($case, 'return', $snapshot, $hearing->id, $party->id);
+            }
 
             return $document;
         });
+    }
+
+    private function saveRevision(CaseModel $case, string $type, array $snapshot, ?int $hearingId, ?int $partyId): CaseDocument
+    {
+        $revision = (int) $case->documents()->where('type', $type)->max('revision') + 1;
+        $document = $case->documents()->create([
+            'hearing_id' => $hearingId, 'party_id' => $partyId,
+            'type' => $type, 'revision' => $revision, 'snapshot' => $snapshot,
+            'status' => 'Prepared', 'prepared_by' => Auth::id(),
+            'html' => view('cases.documents.paper', ['s' => $snapshot, 'type' => $type])->render(),
+        ]);
+        $case->updates()->create([
+            'user_id' => Auth::id(), 'type' => 'document',
+            'message' => self::TYPES[$type].' revision '.$revision.' prepared. No case or service status was changed.',
+        ]);
+
+        return $document;
     }
 
     private function parties(CaseModel $case, string $role): array

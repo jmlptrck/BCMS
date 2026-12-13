@@ -4,8 +4,6 @@
 <div class="space-y-4">
     @include('layouts.module-header', ['title' => 'System settings'])
 
-    <a href="{{ route('settings.document-templates.index') }}" class="inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Edit document template wording</a>
-
     <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <form method="POST" action="{{ route('settings.store') }}" class="grid gap-6 md:grid-cols-2">
             @csrf
@@ -31,15 +29,20 @@
                 <label class="mb-1 block text-sm font-medium text-slate-700">Barangay email</label>
                 <input name="barangay_email" type="email" value="{{ old('barangay_email', $systemSettings['email']) }}" class="w-full rounded-xl border border-slate-300 px-3 py-2.5">
             </div>
-            <div class="md:col-span-2">
-                <label for="cfa-template" class="mb-1 block text-sm font-medium text-slate-700">Barangay-approved Certificate to File Action template</label>
-                @if(! $cfaTemplateApproved)
-                    <p class="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">The current text is not marked as barangay-approved. Treat it as a configurable draft and review the exact wording before confirming it.</p>
+            <fieldset class="grid gap-4 rounded-xl border border-slate-200 p-4 md:col-span-2">
+                <legend class="px-2 font-semibold">Certificate to File Action forms</legend>
+                <p class="text-sm leading-5 text-slate-600">These templates follow the supplied KP Form Nos. 20, 20-A, and 20-B references. Confirm the wording and the barangay details before approving. Case names, case number, location, and date fill automatically; the repudiation details on Form 20 remain blank for completion.</p>
+                @if(! $cfaFormsApproved)
+                    <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">The CFA forms are not approved for issuance. Review all three templates, then confirm the barangay has approved their wording.</p>
                 @endif
-                <p class="mb-2 text-sm text-slate-600">Enter only wording approved by the barangay. No official wording is provided by this system. Available placeholders: <code>@{{barangay_name}}</code>, <code>@{{barangay_address}}</code>, <code>@{{barangay_contact}}</code>, <code>@{{case_number}}</code>, <code>@{{complaint_title}}</code>, <code>@{{complainant_name}}</code>, <code>@{{complainant_address}}</code>, <code>@{{respondents}}</code>, <code>@{{respondent_details}}</code>, <code>@{{complaint_date}}</code>, <code>@{{incident_date}}</code>, <code>@{{incident_location}}</code>, <code>@{{complaint_description}}</code>, <code>@{{conciliation_details}}</code>, <code>@{{grounds_for_certification}}</code>, <code>@{{outcome_date}}</code>, <code>@{{unresolved_reason}}</code>, <code>@{{certificate_date}}</code>, <code>@{{authorized_signatories}}</code>.</p>
-                <textarea id="cfa-template" name="cfa_template" rows="12" maxlength="30000" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 @error('cfa_template') border-red-500 @enderror">{{ old('cfa_template', $cfaTemplate) }}</textarea>
-                @error('cfa_template')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
-            </div>
+                @foreach(\App\Services\CfaEligibilityService::TYPES as $type => $label)
+                    @php($templateField = 'cfa_template_'.$type)
+                    <label for="{{ $templateField }}" class="block text-sm font-medium text-slate-700">{{ $label }}
+                        <textarea id="{{ $templateField }}" name="{{ $templateField }}" rows="16" maxlength="30000" class="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-xs leading-5 @error($templateField) border-red-500 @enderror">{{ old($templateField, $cfaTemplates[$type]) }}</textarea>
+                        @error($templateField)<span class="mt-1 block text-sm text-red-700">{{ $message }}</span>@enderror
+                    </label>
+                @endforeach
+            </fieldset>
             <div class="md:col-span-2">
                 <label for="cfa-authorized-signatories" class="mb-1 block text-sm font-medium text-slate-700">Authorized signatory details</label>
                 <p class="mb-2 text-sm text-slate-600">Enter the names and titles approved by the barangay. Leave blank if not yet confirmed; this system does not prescribe signatories.</p>
@@ -67,10 +70,10 @@
                 </select></label>
             </fieldset>
             <div class="flex items-start gap-2">
-                <input type="hidden" name="cfa_template_approved" value="0">
-                <input id="cfa-template-approved" type="checkbox" name="cfa_template_approved" value="1" @checked(old('cfa_template_approved', $cfaTemplateApproved) == '1' || old('cfa_template_approved', $cfaTemplateApproved) === true) class="mt-1 rounded border-slate-300">
-                <label for="cfa-template-approved" class="text-sm text-slate-700">I confirm this exact template wording has been approved by the barangay for use.</label>
-                @error('cfa_template_approved')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
+                <input type="hidden" name="cfa_forms_approved" value="0">
+                <input id="cfa-forms-approved" type="checkbox" name="cfa_forms_approved" value="1" @checked(old('cfa_forms_approved', $cfaFormsApproved) == '1' || old('cfa_forms_approved', $cfaFormsApproved) === true) class="mt-1 rounded border-slate-300">
+                <label for="cfa-forms-approved" class="text-sm text-slate-700">I confirm these CFA templates have been reviewed and are ready for use by the barangay.</label>
+                @error('cfa_forms_approved')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
             </div>
             <div class="md:col-span-2">
                 <button type="submit" class="rounded-xl bg-[#800000] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#600000]">Save settings</button>

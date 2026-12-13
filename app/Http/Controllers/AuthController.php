@@ -7,8 +7,10 @@ use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rules;
 
 class AuthController extends Controller
@@ -31,9 +33,12 @@ class AuthController extends Controller
 
         if (Auth::attempt([...$credentials, 'status' => 'Active'], $request->boolean('remember'))) {
             $request->session()->regenerate();
+            $this->recordAuthenticationActivity((int) $request->user()->id, 'Authentication succeeded.');
 
             return redirect()->intended(route('dashboard'));
         }
+
+        $this->recordAuthenticationActivity(null, 'Authentication failed.');
 
         return back()->withErrors([
             'email' => 'The provided credentials do not match our records.',
@@ -52,15 +57,33 @@ class AuthController extends Controller
     public function switchAccount(Request $request, User $user): RedirectResponse
     {
         abort_unless(in_array(config('app.env'), ['local', 'testing'], true), 404);
-        abort_unless($user->status === 'Active', 404);
+        abort_unless($user->status === 'Active' && array_key_exists($user->role, config('barangay.roles')), 404);
+        $canSwitchDirectly = $request->user()->isActiveAdministrator();
+        $switchingUserId = (int) $request->user()->id;
 
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+        if (! $canSwitchDirectly) {
+            return redirect()->route('login')->withInput(['email' => $user->email]);
+        }
         Auth::login($user);
         $request->session()->regenerate();
+        $this->recordAuthenticationActivity($switchingUserId, 'Account switched to user ID '.$user->id.'.');
 
         return redirect()->route('dashboard');
+    }
+
+    private function recordAuthenticationActivity(?int $userId, string $description): void
+    {
+        if (Schema::hasTable('maintenance_activities')) {
+            DB::table('maintenance_activities')->insert([
+                'user_id' => $userId,
+                'event' => 'Authentication',
+                'description' => $description,
+                'created_at' => now(),
+            ]);
+        }
     }
 
     public function showForgotPassword()

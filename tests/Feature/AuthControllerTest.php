@@ -42,12 +42,41 @@ class AuthControllerTest extends TestCase
 
         $response->assertRedirect(route('dashboard'));
         $this->assertAuthenticatedAs($user, 'web');
+        $this->assertDatabaseHas('maintenance_activities', ['user_id' => $user->id, 'event' => 'Authentication', 'description' => 'Authentication succeeded.']);
 
         $dashboard = $this->get(route('dashboard'));
         $dashboard->assertOk()
             ->assertSee('id="monthlyChart"', false)
             ->assertSee('id="dashboard-chart-data"', false)
             ->assertSee('"monthlyLabels"', false);
+    }
+
+    public function test_authenticated_session_persists_while_navigating_between_modules_and_refreshing(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'admin@example.com',
+            'password' => 'correct-password',
+            'role' => 'Administrator',
+            'status' => 'Active',
+        ]);
+
+        $this->post(route('login'), [
+            'email' => $user->email,
+            'password' => 'correct-password',
+        ])->assertRedirect(route('dashboard'));
+
+        foreach ([
+            'dashboard',
+            'cases.index',
+            'categories.index',
+            'hearings.index',
+            'resolutions.index',
+            'settings.index',
+            'dashboard',
+        ] as $routeName) {
+            $this->get(route($routeName))->assertOk();
+            $this->assertAuthenticatedAs($user, 'web');
+        }
     }
 
     public function test_invalid_password_is_rejected_without_authenticating_the_user(): void
@@ -64,6 +93,24 @@ class AuthControllerTest extends TestCase
 
         $response->assertRedirect(route('login'));
         $response->assertSessionHasErrors('email');
+        $this->assertGuest('web');
+        $this->assertDatabaseHas('maintenance_activities', ['user_id' => null, 'event' => 'Authentication', 'description' => 'Authentication failed.']);
+    }
+
+    public function test_login_attempts_are_limited_per_email_and_ip_address(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'limited@example.com',
+            'password' => 'correct-password',
+        ]);
+
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->from(route('login'))->post(route('login'), ['email' => $user->email, 'password' => 'incorrect-password'])
+                ->assertRedirect(route('login'));
+        }
+
+        $this->from(route('login'))->post(route('login'), ['email' => $user->email, 'password' => 'incorrect-password'])
+            ->assertTooManyRequests();
         $this->assertGuest('web');
     }
 }

@@ -11,7 +11,7 @@
     <section class="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
         <h2 class="font-semibold">Wording only</h2>
         <p class="mt-1">Edit printed text without changing document layout or data fields. Changes apply to newly prepared revisions; saved documents stay unchanged. Preview uses fictional sample data only and does not save a document.</p>
-        <p class="mt-1">Shared wording edits apply to all five templates in the selected language.</p>
+        <p class="mt-1">Shared wording edits apply to all templates in the selected language.</p>
         <p class="mt-1">Confirm official wording with the barangay before use. For the Officer’s Return, keep the <code>:recipient</code> placeholder in both delivery-method fields.</p>
     </section>
 
@@ -60,7 +60,6 @@
 
         <div class="flex flex-wrap gap-3">
             <button type="submit" class="rounded-xl bg-[#800000] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#600000]">Save wording</button>
-            <button type="submit" formaction="{{ route('settings.document-templates.preview') }}" formtarget="_blank" class="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Preview with sample data</button>
         </div>
     </form>
 </div>

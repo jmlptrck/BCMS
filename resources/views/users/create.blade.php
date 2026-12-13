@@ -21,10 +21,7 @@
                 @endforeach
             </select>
             <p id="user-role-help" class="mt-2 text-sm text-slate-600">
-                The Barangay Secretary enters complaints and case updates.
-                @if(in_array('Barangay Captain', $assignableRoles, true))
-                    The Barangay Captain reviews and authenticates those records.
-                @endif
+                The Barangay Secretary manages complaints, case updates, and LTIA presentation packets.
             </p>
         </div>
         <div>

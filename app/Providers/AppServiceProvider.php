@@ -5,12 +5,16 @@ namespace App\Providers;
 use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\SqliteMigrationBackup;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Events\MigrationsStarted;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -27,8 +31,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('login', function (Request $request): Limit {
+            $email = Str::transliterate(Str::lower($request->string('email')->toString()));
+
+            return Limit::perMinute(5)->by($email.'|'.$request->ip());
+        });
+
         Gate::define('manage-ltia-presentations', fn (User $user): bool => $user->status === 'Active'
-            && ($user->hasRole('Administrator') || $user->canAuthenticateCases())
+            && ($user->hasRole('Administrator') || $user->hasRole('Barangay Secretary'))
         );
 
         Event::listen(MigrationsStarted::class, function (MigrationsStarted $event): void {
@@ -43,7 +53,11 @@ class AppServiceProvider extends ServiceProvider
         View::composer('layouts.topbar', function (\Illuminate\View\View $view): void {
             $switchAccountsEnabled = in_array(config('app.env'), ['local', 'testing'], true);
             $switchAccounts = $switchAccountsEnabled
-                ? User::query()->where('status', 'Active')->orderBy('name')->get(['id', 'name', 'email', 'role'])
+                ? User::query()
+                    ->where('status', 'Active')
+                    ->whereIn('role', array_keys(config('barangay.roles')))
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'email', 'role'])
                 : collect();
 
             $view->with(compact('switchAccountsEnabled', 'switchAccounts'));

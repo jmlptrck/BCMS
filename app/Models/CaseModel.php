@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use Carbon\Carbon;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -15,13 +14,9 @@ class CaseModel extends Model
 {
     use SoftDeletes;
 
-    public const PENDING_APPROVAL = 'Pending Approval';
-
     public const ACCEPTED = 'Accepted';
 
     public const REJECTED = 'Rejected';
-
-    public const AWAITING_APPROVAL_MESSAGE = "Awaiting Captain's Approval. This complaint cannot proceed until it has been reviewed and accepted by the Punong Barangay.";
 
     protected $table = 'cases';
 
@@ -94,16 +89,6 @@ class CaseModel extends Model
         return $this->belongsTo(User::class, 'approval_reviewed_by');
     }
 
-    public function reviewViewers(): BelongsToMany
-    {
-        return $this->belongsToMany(User::class, 'case_review_views', 'case_id')->withPivot('viewed_at');
-    }
-
-    public function isAwaitingApproval(): bool
-    {
-        return $this->approval_status === self::PENDING_APPROVAL;
-    }
-
     public function isRejected(): bool
     {
         return $this->approval_status === self::REJECTED;
@@ -111,7 +96,7 @@ class CaseModel extends Model
 
     public function permitsCaseProcessing(): bool
     {
-        return $this->approval_status === null || $this->approval_status === self::ACCEPTED;
+        return ! $this->isRejected();
     }
 
     public function assignee(): BelongsTo
@@ -122,12 +107,6 @@ class CaseModel extends Model
     public function updates(): HasMany
     {
         return $this->hasMany(CaseUpdate::class, 'case_id');
-    }
-
-    public function latestReviewableUpdate(): HasOne
-    {
-        return $this->hasOne(CaseUpdate::class, 'case_id')
-            ->ofMany(['id' => 'max'], fn (Builder $query) => $query->where('requires_captain_review', true));
     }
 
     public function mediationSessions(): HasMany
@@ -190,18 +169,15 @@ class CaseModel extends Model
     public static function generateCaseNumber(): string
     {
         $year = Carbon::now()->format('Y');
-        $latest = static::query()
-            ->where('case_number', 'like', "BRJ-{$year}-%")
-            ->orderByDesc('id')
-            ->first();
+        $prefix = "BRJ-{$year}-";
+        $suffixStart = strlen($prefix) + 1;
+        $highest = static::withTrashed()
+            ->where('case_number', 'like', $prefix.'%')
+            ->whereRaw("substr(case_number, ?) NOT GLOB '*[^0-9]*'", [$suffixStart])
+            ->selectRaw('MAX(CAST(substr(case_number, ?) AS INTEGER)) AS highest', [$suffixStart])
+            ->value('highest');
 
-        $sequence = 1;
-
-        if ($latest && preg_match('/BRJ-\d{4}-(\d{4})/', $latest->case_number, $matches)) {
-            $sequence = (int) $matches[1] + 1;
-        }
-
-        return sprintf('BRJ-%s-%04d', $year, $sequence);
+        return sprintf('%s%04d', $prefix, (int) $highest + 1);
     }
 
     public function getComplainantDisplayNameAttribute(): string

@@ -25,20 +25,12 @@ class CaseModelPolicy
 
     public function create(User $user): bool
     {
-        return $user->canAccess('manage_cases') || $user->canAuthenticateCases();
+        return $user->canAccess('manage_cases');
     }
 
     public function scheduleHearing(User $user, CaseModel $case): bool
     {
-        return $user->canAccess('manage_hearings')
-            || ($user->canAuthenticateCases() && $case->created_by === $user->id
-                && $case->approval_status === CaseModel::ACCEPTED && $case->status === 'Pending Mediation'
-                && ! $case->archived_at && ! $case->closed_at);
-    }
-
-    public function decideComplaint(User $user, CaseModel $case): bool
-    {
-        return $user->canAuthenticateCases() && $case->created_by !== $user->id;
+        return $user->canAccess('manage_hearings');
     }
 
     public function referRejectedComplaint(User $user, CaseModel $case): bool

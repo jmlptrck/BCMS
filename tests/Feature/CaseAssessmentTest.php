@@ -29,11 +29,12 @@ class CaseAssessmentTest extends TestCase
             'remarks' => 'Accepted after initial review.',
         ]);
 
-        $response->assertRedirect(route('cases.show', $case));
+        $response->assertRedirect(route('cases.open', $case));
         $this->assertDatabaseHas('case_assessments', [
             'case_id' => $case->id,
             'assessment_result' => 'Accepted for KP Proceedings',
             'assessed_by' => $user->id,
+            'remarks' => null,
         ]);
         $this->assertDatabaseHas('cases', [
             'id' => $case->id,

@@ -44,9 +44,9 @@ The command interrogates `PRAGMA database_list` on Laravel's actual default conn
 
 Inspection found these distinct locations:
 
-- Current ordinary CLI connection: `D:/Code/Systems/barangay-justice/database/database.sqlite`.
+- Current ordinary CLI connection: `<project-root>/database/database.sqlite`.
 - NativePHP debug/development provider: `database/nativephp.sqlite` under the project. The installed NativePHP provider explicitly uses this file in debug mode.
-- Existing Electron user-data database: `C:/Users/patri/AppData/Roaming/barangay-complaint-tracking-dev/database/database.sqlite`. Its matching user-data storage directory also exists. The packaged production application can use another user-data directory according to its final application name and Windows user.
+- Existing Electron user-data database: `%APPDATA%/barangay-complaint-tracking-dev/database/database.sqlite`. Its matching user-data storage directory also exists. The packaged production application can use another user-data directory according to its final application name and Windows user.
 
 The application SQLite configuration respects `NATIVEPHP_DATABASE_PATH`; the NativePHP runtime can also replace the default connection. Packaged NativePHP uses the Electron user-data database and rewrites storage paths. **Never assume cleaning the ordinary CLI database also cleans either NativePHP database.** Always review the printed active database and attachment root.
 
@@ -71,8 +71,8 @@ Answer `yes` to the explicit confirmation to proceed. The default is cancellatio
 For an offline NativePHP database, set the database path in a fresh ordinary CLI shell and explicitly supply its corresponding **attachment disk root**, not merely its storage directory. For the observed development user-data directory, the default local disk root is `storage/app/private`:
 
 ```powershell
-$env:NATIVEPHP_DATABASE_PATH = 'C:/Users/patri/AppData/Roaming/barangay-complaint-tracking-dev/database/database.sqlite'
-php artisan app:clean-database --dry-run --attachment-root='C:/Users/patri/AppData/Roaming/barangay-complaint-tracking-dev/storage/app/private'
+$env:NATIVEPHP_DATABASE_PATH = Join-Path $env:APPDATA 'barangay-complaint-tracking-dev/database/database.sqlite'
+php artisan app:clean-database --dry-run --attachment-root="$env:APPDATA/barangay-complaint-tracking-dev/storage/app/private"
 ```
 
 Confirm those paths belong to the intended installation. Then manually run the same command without `--dry-run` and answer its confirmation. An explicit attachment root must already exist; the command will not create it. Substitute the actual production user's paths for an installed release. Cached Laravel configuration or an active NativePHP runtime may override environment settings, so the command's printed database path is authoritative. Do not proceed if it differs from the intended target.

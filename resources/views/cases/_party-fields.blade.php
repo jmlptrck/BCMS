@@ -2,7 +2,7 @@
 @php
     $existing = isset($case) ? $case->parties->where('role', $role)->where('active', true)->sortByDesc('is_primary')->values() : collect();
     $primary = $existing->first();
-    $additional = old($role.'s', $existing->slice(1)->map(fn ($p) => $p->only(['id','full_name','address','contact_number','capacity']))->values()->all());
+    $additional = old($role.'s', session()->hasOldInput($role.'_name') ? [] : $existing->slice(1)->map(fn ($p) => $p->only(['id','full_name','address','contact_number','capacity']))->values()->all());
 @endphp
 <fieldset class="md:col-span-2 rounded-xl border border-slate-200 p-4" data-party-group="{{ $role }}">
     <legend class="px-2 font-semibold">{{ $label }}s</legend>
@@ -41,17 +41,43 @@
     <button type="button" data-add-party class="mt-3 font-semibold text-[#800000]">Add {{ $label }}</button>
 </fieldset>
 @endforeach
+@push('case-form-scripts')
 <script>
-document.querySelectorAll('[data-party-group]').forEach(group => {
-    let next = Math.max(-1, ...Array.from(group.querySelectorAll('[name]')).map(input => Number(input.name.match(/\[(\d+)\]/)?.[1] ?? -1))) + 1;
-    group.querySelector('[data-add-party]').addEventListener('click', () => {
-        const fragment = group.querySelector('template').content.cloneNode(true);
-        fragment.querySelectorAll('[data-field]').forEach(input => input.name = group.dataset.partyGroup + 's[' + next + '][' + input.dataset.field + ']');
-        group.querySelector('[data-additional-parties]').append(fragment);
-        next++;
+(() => {
+    const form = document.querySelector('[data-case-form]');
+    const title = form.querySelector('[data-generated-case-title]');
+    const namesFor = role => Array.from(
+        form.querySelectorAll('[data-party-group="' + role + '"] input[required]'),
+        field => field.value.trim()
+    ).filter(Boolean).join(', ');
+
+    function updateTitle() {
+        const sides = [namesFor('complainant'), namesFor('respondent')];
+        title.value = sides.filter(Boolean).join(' vs. ');
+    }
+
+    form.querySelectorAll('[data-party-group]').forEach(group => {
+        const rows = group.querySelector('[data-additional-parties]');
+        let next = Math.max(-1, ...Array.from(rows.querySelectorAll('[name]'),
+            input => Number(input.name.match(/\[(\d+)\]/)?.[1] ?? -1))) + 1;
+        group.querySelector('[data-add-party]').addEventListener('click', () => {
+            const fragment = group.querySelector('template').content.cloneNode(true);
+            fragment.querySelectorAll('[data-field]').forEach(input => {
+                input.name = group.dataset.partyGroup + 's[' + next + '][' + input.dataset.field + ']';
+            });
+            rows.append(fragment);
+            next++;
+            rows.lastElementChild.querySelector('input[required]').focus();
+        });
+        group.addEventListener('input', updateTitle);
+        group.addEventListener('click', event => {
+            if (event.target.matches('[data-remove-party]')) {
+                event.target.closest('[data-party-row]').remove();
+                updateTitle();
+            }
+        });
     });
-    group.addEventListener('click', event => {
-        if (event.target.matches('[data-remove-party]')) event.target.closest('[data-party-row]').remove();
-    });
-});
+    updateTitle();
+})();
 </script>
+@endpush

@@ -86,6 +86,12 @@ if (hearingCalendarData) {
     const rawHearings = JSON.parse(hearingCalendarData.textContent);
     const hearingSearchText = new Map(rawHearings.map((hearing) => [String(hearing.id), [hearing.case_number, hearing.case_title, hearing.title, hearing.category, hearing.complainant, hearing.respondent, hearing.complainants, hearing.respondents].join(' ').toLowerCase()]));
     const hearings = rawHearings.map(escapeHearingData);
+    const hearingsByCase = new Map();
+    hearings.forEach((hearing) => {
+        const caseHearings = hearingsByCase.get(String(hearing.case_id)) ?? [];
+        caseHearings.push(hearing);
+        hearingsByCase.set(String(hearing.case_id), caseHearings);
+    });
     const grid = document.querySelector('#hearing-calendar-grid');
     const monthTitle = document.querySelector('#calendar-month-title');
     const selectedDateLabel = document.querySelector('#calendar-selected-date');
@@ -110,6 +116,21 @@ if (hearingCalendarData) {
     let activeFilter = query.get('calendar_filter') || 'all';
     if (!hearingFilters.some(({ dataset }) => dataset.hearingFilter === activeFilter)) activeFilter = 'all';
     let selectedHearingId = query.get('hearing_id');
+
+    const getPreviousHearings = (hearing) => (hearingsByCase.get(String(hearing.case_id)) ?? [])
+        .filter((item) => String(item.id) !== String(hearing.id) && item.scheduled_at && hearing.scheduled_at && item.scheduled_at < hearing.scheduled_at)
+        .sort((first, second) => (second.scheduled_at ?? '').localeCompare(first.scheduled_at ?? ''));
+    const renderPreviousHearings = (hearing) => {
+        const previousHearings = getPreviousHearings(hearing);
+        if (!previousHearings.length) return '';
+
+        return `<details class="mt-2 border-t border-slate-200/80 pt-2 text-left">
+            <summary class="cursor-pointer text-[11px] font-semibold text-slate-600">Previous hearings (${previousHearings.length})</summary>
+            <ul class="mt-2 space-y-1.5">
+                ${previousHearings.map((previous) => `<li><button type="button" data-sidebar-hearing="${previous.id}" aria-label="Show ${previous.hearing_type ?? 'hearing'} details for ${previous.date ? formatCardDate(previous.date) : 'date unavailable'}" class="block w-full rounded-md px-2 py-1.5 text-left text-[11px] text-slate-700 hover:bg-white hover:text-[#800000]"><span class="font-semibold">${previous.hearing_type ?? 'Hearing'}</span> · ${previous.date ? formatCardDate(previous.date) : 'Date unavailable'} ${previous.time ? `· ${previous.time}` : ''}<span class="block text-slate-500">${previous.status_label}</span></button></li>`).join('')}
+            </ul>
+        </details>`;
+    };
 
     if (sidebarSearch && query.get('calendar_search')) sidebarSearch.value = query.get('calendar_search');
 
@@ -142,12 +163,12 @@ if (hearingCalendarData) {
                 <div><dt class="text-slate-500">Complaint category</dt><dd>${hearing.category ?? 'General complaint'}</dd></div>
                 <div><dt class="text-slate-500">Parties</dt><dd>${hearing.complainants || hearing.complainant || 'Complainant unavailable'} / ${hearing.respondents || hearing.respondent || 'Respondent unavailable'}</dd></div>
                 <div><dt class="text-slate-500">Schedule</dt><dd>${hearing.date ?? ''} · ${hearing.time ?? ''}</dd></div>
-                <div><dt class="text-slate-500">Venue</dt><dd>${hearing.venue ?? 'Not specified'}</dd></div>
                 <div><dt class="text-slate-500">Current case stage</dt><dd>${hearing.case_status ?? 'Unavailable'}</dd></div>
                 <div><dt class="text-slate-500">Remarks</dt><dd>${hearing.remarks ?? 'No remarks recorded.'}</dd></div>
             </dl>
+            ${renderPreviousHearings(hearing)}
             <section class="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-950"><h4 class="font-semibold">Workflow guidance</h4><p class="mt-1">${hearing.guidance}</p></section>
-            ${hearing.case_closed ? '<span class="inline-flex rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">CLOSED — READ ONLY</span>' : ''}${isOverdue(hearing) ? '<span class="inline-flex rounded-full bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-800">OVERDUE</span>' : ''}
+            ${hearing.case_closed ? '<span class="inline-flex rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">CLOSED — READ ONLY</span>' : ''}${isHearingOverdue(hearing) ? '<span class="inline-flex rounded-full bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-800">HEARING DATE PASSED</span>' : ''}
             ${hearing.case_url ? `<a href="${calendarUrl(hearing.case_url, hearing)}" class="inline-flex min-h-9 items-center rounded-lg bg-[#800000] px-3 py-2 text-sm font-semibold text-white hover:bg-[#600000]">View case</a>` : ''}
         </article>`;
     };
@@ -187,12 +208,26 @@ if (hearingCalendarData) {
     };
     const hasCountdown = (hearing) => !caseHistoryStatus(hearing) && hearing.scheduled_at
         && !['Completed', 'Cancelled', 'Postponed', 'No-show'].includes(hearing.status);
-    const isOverdue = (hearing, current = new Date()) => hasCountdown(hearing) && new Date(hearing.scheduled_at) < current;
+    const isHearingOverdue = (hearing, current = new Date()) => hasCountdown(hearing) && new Date(hearing.scheduled_at) < current;
+    const hasProcedureDeadline = (hearing) => !caseHistoryStatus(hearing) && hearing.procedure_deadline_date;
+    const daysUntilDate = (date, current = new Date()) => {
+        if (!date) return null;
+        const [year, month, day] = date.split('-').map(Number);
+        const today = Date.UTC(current.getFullYear(), current.getMonth(), current.getDate());
+        return (Date.UTC(year, month - 1, day) - today) / 86_400_000;
+    };
+    const procedureDaysRemaining = (hearing, current = new Date()) => hasProcedureDeadline(hearing)
+        ? daysUntilDate(hearing.procedure_deadline_date, current)
+        : null;
+    const isProcedurePeriodOverdue = (hearing, current = new Date()) => {
+        const daysRemaining = procedureDaysRemaining(hearing, current);
+        return daysRemaining !== null && daysRemaining < 0;
+    };
     const matchesFilter = (hearing, current) => {
         if (activeFilter === 'resolved') return hearing.resolved;
         if (activeFilter === 'unresolved') return hearing.unresolved;
-        if (activeFilter === 'overdue') return isOverdue(hearing, current);
-        if (activeFilter === 'upcoming') return hasCountdown(hearing) && !isOverdue(hearing, current);
+        if (activeFilter === 'overdue') return isProcedurePeriodOverdue(hearing, current);
+        if (activeFilter === 'upcoming') return hasCountdown(hearing) && !isHearingOverdue(hearing, current);
         if (activeFilter === 'pending') return !['Cancelled', 'No-show'].includes(hearing.status);
         return true;
     };
@@ -210,13 +245,23 @@ if (hearingCalendarData) {
             || Number(first.id) - Number(second.id));
     };
     const countdownLabel = (hearing, current) => {
-        const [year, month, day] = hearing.date.split('-').map(Number);
-        const today = Date.UTC(current.getFullYear(), current.getMonth(), current.getDate());
-        const days = (Date.UTC(year, month - 1, day) - today) / 86_400_000;
-        if (isOverdue(hearing, current)) return days === 0 ? 'Overdue today' : `${-days} ${days === -1 ? 'day' : 'days'} overdue`;
-        if (days === 0) return 'Today';
-        if (days === 1) return 'Tomorrow · 1 day left';
-        return `${days} days left`;
+        if (!hearing.procedure_deadline_date || !hearing.procedure_start_date) return `${hearing.procedure_period} start date not recorded`;
+        const daysUntilStart = daysUntilDate(hearing.procedure_start_date, current);
+        if (daysUntilStart > 0) return `${hearing.procedure_period} starts in ${daysUntilStart} ${daysUntilStart === 1 ? 'day' : 'days'}`;
+        const daysRemaining = procedureDaysRemaining(hearing, current);
+        if (hearing.procedure_period === 'Conciliation') {
+            const initialDaysRemaining = daysUntilDate(hearing.procedure_initial_deadline_date, current);
+            if (initialDaysRemaining > 0) return `Conciliation Â· ${initialDaysRemaining} ${initialDaysRemaining === 1 ? 'day' : 'days'} in initial 15-day period`;
+            if (initialDaysRemaining === 0) return 'Conciliation initial period ends today Â· extension may apply';
+            if (daysRemaining > 0) return `Initial conciliation period ended Â· ${daysRemaining} days remain if extended`;
+            if (daysRemaining === 0) return '30-day conciliation limit is today if extended';
+            return `30-day conciliation limit passed ${-daysRemaining} ${daysRemaining === -1 ? 'day' : 'days'} ago`;
+        }
+
+        const periodLimit = '15-day period';
+        if (daysRemaining < 0) return `${hearing.procedure_period} ${periodLimit} passed ${-daysRemaining} ${daysRemaining === -1 ? 'day' : 'days'} ago`;
+        if (daysRemaining === 0) return `${hearing.procedure_period} ${periodLimit} ends today`;
+        return `Mediation · ${daysRemaining} ${daysRemaining === 1 ? 'day' : 'days'} left in 15-day period`;
     };
     const renderHearingCard = (hearing, current) => {
         const historyStatus = caseHistoryStatus(hearing);
@@ -231,18 +276,21 @@ if (hearingCalendarData) {
             ...(hearing.unresolved ? [['Unresolved', hearing.unresolved_date]] : []),
             ...(hearing.case_closed ? [['Closed', hearing.closed_date]] : []),
         ];
-        const countdown = hasCountdown(hearing) ? countdownLabel(hearing, current) : '';
+        const countdown = !historyStatus ? countdownLabel(hearing, current) : '';
         const selected = String(hearing.id) === selectedHearingId;
-        return `<button type="button" data-sidebar-hearing="${hearing.id}" aria-pressed="${selected}" class="scheduled-hearing-card ${selected ? 'is-selected' : ''}" style="--hearing-color:${color}">
-            <span class="block line-clamp-2 text-sm leading-tight font-bold wrap-anywhere text-slate-900" title="${title}">${title}</span>
-            <span class="mt-0.5 block truncate text-xs text-slate-600" title="${hearing.case_number ?? 'Case number unavailable'}">${hearing.case_number ?? 'Case number unavailable'}</span>
-            <span class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-tight">
-                <span class="scheduled-hearing-status font-semibold">${status ?? 'Status unavailable'}</span>
-                <span class="text-slate-600">${schedule}</span>
-            </span>
-            ${countdown ? `<span class="mt-1 block text-[11px] leading-tight font-semibold ${isOverdue(hearing, current) ? 'text-red-800' : 'text-slate-700'}">${countdown}</span>` : ''}
-            ${milestones.map(([label, date]) => `<span class="mt-1 block text-[11px] leading-tight text-slate-700"><strong>${label}</strong> · ${date ? formatCardDate(date) : 'Date not recorded'}</span>`).join('')}
-        </button>`;
+        const previousHearings = getPreviousHearings(hearing);
+        return `<article class="scheduled-hearing-card ${selected ? 'is-selected' : ''}" style="--hearing-color:${color}">
+            <button type="button" data-sidebar-hearing="${hearing.id}" aria-pressed="${selected}" class="w-full text-left">
+                <span class="block line-clamp-2 text-sm leading-tight font-bold wrap-anywhere text-slate-900" title="${title}">${title}</span>
+                <span class="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-tight">
+                    <span class="scheduled-hearing-status font-semibold">${status ?? 'Status unavailable'}</span>
+                    <span class="text-slate-600">${schedule}</span>
+                </span>
+                ${countdown ? `<span class="mt-1 block text-[11px] leading-tight font-semibold ${isProcedurePeriodOverdue(hearing, current) ? 'text-red-800' : 'text-slate-700'}">${countdown}</span>` : ''}
+                ${milestones.map(([label, date]) => `<span class="mt-1 block text-[11px] leading-tight text-slate-700"><strong>${label}</strong> · ${date ? formatCardDate(date) : 'Date not recorded'}</span>`).join('')}
+            </button>
+            ${renderPreviousHearings(hearing)}
+        </article>`;
     };
 
     const formatCardDate = (date) => new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -251,11 +299,34 @@ if (hearingCalendarData) {
         const search = (sidebarSearch?.value ?? '').trim().toLowerCase();
         const current = new Date();
         const matching = hearings.filter((hearing) => hearingSearchText.get(String(hearing.id)).includes(search));
-        const active = matching.filter((hearing) => !caseHistoryStatus(hearing) && matchesFilter(hearing, current)).sort(compareSchedule);
+        const activeByCase = new Map();
+        matching.filter((hearing) => !caseHistoryStatus(hearing)).forEach((hearing) => {
+            const caseHearings = activeByCase.get(String(hearing.case_id)) ?? [];
+            caseHearings.push(hearing);
+            activeByCase.set(String(hearing.case_id), caseHearings);
+        });
+        const active = [...activeByCase.values()].flatMap((caseHearings) => {
+            const filterMatches = caseHearings.filter((hearing) => matchesFilter(hearing, current));
+            if (!filterMatches.length) return [];
+
+            const caseStatus = filterMatches[0].case_status;
+            const currentProcedure = ['For Pangkat Constitution', 'Pending Conciliation', 'Under Conciliation', 'Unresolved'].includes(caseStatus)
+                ? 'Conciliation'
+                : 'Mediation';
+            const stageMatches = filterMatches.filter((hearing) => hearing.hearing_type === currentProcedure);
+            const candidates = stageMatches.length ? stageMatches : filterMatches;
+            const actionable = candidates.filter((hearing) => !['Completed', 'Cancelled', 'No-show'].includes(hearing.status));
+            const currentHearings = actionable.length ? actionable : candidates;
+            const upcoming = currentHearings.filter((hearing) => hearing.scheduled_at && !isHearingOverdue(hearing, current)).sort(compareSchedule);
+
+            return [upcoming[0] ?? [...currentHearings].sort((first, second) => compareSchedule(first, second, -1))[0]];
+        }).filter(Boolean).sort(compareSchedule);
+        const activeCaseIds = new Set(active.map((hearing) => String(hearing.case_id)));
         const historyByCase = new Map();
         matching.filter((hearing) => caseHistoryStatus(hearing) && (!['resolved', 'unresolved'].includes(activeFilter) || matchesFilter(hearing, current)))
             .sort((first, second) => compareSchedule(first, second, -1))
             .forEach((hearing) => {
+                if (activeCaseIds.has(String(hearing.case_id))) return;
                 if (!historyByCase.has(hearing.case_number)) historyByCase.set(hearing.case_number, hearing);
             });
         const history = [...historyByCase.values()];
@@ -277,6 +348,14 @@ if (hearingCalendarData) {
         const hearing = hearings.find((item) => String(item.id) === button?.dataset.sidebarHearing);
         if (!hearing) return;
         selectedHearingId = String(hearing.id);
+        document.querySelectorAll('[data-sidebar-hearing]').forEach((hearingButton) => {
+            hearingButton.setAttribute('aria-pressed', String(hearingButton.dataset.sidebarHearing === selectedHearingId));
+        });
+        sidebarList?.querySelectorAll('.scheduled-hearing-card').forEach((card) => {
+            const cardHasSelectedHearing = [...card.querySelectorAll('[data-sidebar-hearing]')]
+                .some((hearingButton) => hearingButton.dataset.sidebarHearing === selectedHearingId);
+            card.classList.toggle('is-selected', cardHasSelectedHearing);
+        });
         if (hearing.date) {
             const [yearValue, monthValue, dayValue] = hearing.date.split('-').map(Number);
             visibleMonth = new Date(yearValue, monthValue - 1, 1);
@@ -288,6 +367,7 @@ if (hearingCalendarData) {
     };
     sidebarList?.addEventListener('click', selectSidebarHearing);
     historyList?.addEventListener('click', selectSidebarHearing);
+    hearingDetails?.addEventListener('click', selectSidebarHearing);
 
     const renderCalendar = () => {
         const year = visibleMonth.getFullYear();
@@ -448,53 +528,6 @@ if (validationErrorSource) {
 
 const caseTabs = Array.from(document.querySelectorAll('[data-case-tab]'));
 
-const notificationMenu = document.querySelector('[data-notification-menu]');
-if (notificationMenu) {
-    const countBadge = notificationMenu.querySelector('[data-notification-count]');
-    const preview = notificationMenu.querySelector('[data-notification-preview]');
-    const summary = notificationMenu.querySelector('summary');
-    let refreshing = false;
-
-    const refreshNotifications = async () => {
-        if (document.hidden || refreshing) return;
-        refreshing = true;
-
-        try {
-            const response = await fetch(notificationMenu.dataset.feed, { headers: { Accept: 'application/json' } });
-            if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
-                throw new Error('Notifications unavailable');
-            }
-            const { unread, preview: markup } = await response.json();
-            countBadge.hidden = unread === 0;
-            countBadge.textContent = unread > 99 ? '99+' : String(unread);
-            summary.setAttribute('aria-label', unread ? `Notifications, ${unread} unread` : 'Notifications');
-            if (!preview.contains(document.activeElement) && !preview.querySelector('form[data-submitting="true"]')) {
-                preview.innerHTML = markup;
-            }
-        } catch {
-            if (!preview.querySelector('ul')) preview.textContent = 'Notifications are temporarily unavailable.';
-        } finally {
-            refreshing = false;
-        }
-    };
-
-    notificationMenu.addEventListener('toggle', () => {
-        if (notificationMenu.open) refreshNotifications();
-    });
-    document.addEventListener('visibilitychange', refreshNotifications);
-    document.addEventListener('click', (event) => {
-        if (!notificationMenu.contains(event.target)) notificationMenu.open = false;
-    });
-    notificationMenu.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && notificationMenu.open) {
-            notificationMenu.open = false;
-            summary.focus();
-        }
-    });
-    refreshNotifications();
-    window.setInterval(refreshNotifications, 15000);
-}
-
 const caseManagement = document.querySelector('[data-case-management]');
 
 document.querySelectorAll('[data-label-palette]').forEach((palette) => {
@@ -523,6 +556,12 @@ if (caseManagement) {
     const checkboxes = Array.from(caseManagement.querySelectorAll('[data-case-checkbox]'));
     const toolbar = caseManagement.querySelector('#bulk-toolbar');
     const count = caseManagement.querySelector('[data-selected-count]');
+    const labelDropdownSummary = caseManagement.querySelector('[data-label-dropdown-summary] span');
+    const labelCheckboxes = Array.from(caseManagement.querySelectorAll('input[name="label_ids[]"]'));
+    const syncLabelDropdown = () => {
+        const selectedLabels = labelCheckboxes.filter((checkbox) => checkbox.checked).length;
+        labelDropdownSummary.textContent = selectedLabels ? `${selectedLabels} label${selectedLabels === 1 ? '' : 's'} selected` : 'Select labels';
+    };
     const syncSelection = () => {
         const selected = checkboxes.filter((checkbox) => checkbox.checked);
         checkboxes.forEach((checkbox) => checkbox.closest('tr').classList.toggle('case-row-selected', checkbox.checked));
@@ -542,6 +581,7 @@ if (caseManagement) {
             });
         });
     };
+    labelCheckboxes.forEach((checkbox) => checkbox.addEventListener('change', syncLabelDropdown));
     checkboxes.forEach((checkbox) => checkbox.addEventListener('change', syncSelection));
     selectAll?.addEventListener('change', () => { checkboxes.forEach((checkbox) => { checkbox.checked = selectAll.checked; }); syncSelection(); });
     caseManagement.querySelector('[data-clear-selection]')?.addEventListener('click', () => { checkboxes.forEach((checkbox) => { checkbox.checked = false; }); syncSelection(); });
@@ -579,9 +619,6 @@ if (caseTabs.length) {
     const requestedTab = window.location.hash.replace('#tab-', '');
     const initialTab = requestedTab || (new URLSearchParams(window.location.search).has('document') ? 'documents' : '');
     activateCaseTab(caseTabs.some((tab) => tab.dataset.caseTab === initialTab) ? initialTab : 'overview', false);
-    if (initialTab === 'documents') {
-        document.querySelector('[data-workflow-focus]')?.scrollIntoView({ block: 'start' });
-    }
 
     window.addEventListener('hashchange', () => {
         const tabId = window.location.hash.replace('#tab-', '');
@@ -988,3 +1025,38 @@ if (caseChoice && generatedTitle) {
     caseChoice.addEventListener('change', updateTitle);
     updateTitle();
 }
+
+
+document.querySelectorAll('[data-document-workspace]').forEach((workspace) => {
+    const preview = workspace.querySelector('[data-draft-dialog]');
+    const frame = preview.querySelector('[data-draft-frame]');
+    const instances = preview.querySelector('[data-draft-instance]');
+    const language = preview.querySelector('[data-draft-language]');
+    const update = () => {
+        const url = new URL(instances.value, window.location.origin);
+        url.searchParams.set('document_language', language.value);
+        frame.src = url.href;
+    };
+    workspace.querySelectorAll('[data-document-dialog]').forEach((button) => {
+        button.addEventListener('click', () => document.getElementById(button.dataset.documentDialog).showModal());
+    });
+    workspace.querySelectorAll('[data-document-close]').forEach((button) => {
+        button.addEventListener('click', () => button.closest('dialog').close());
+    });
+    const choices = new Map();
+    workspace.querySelectorAll('[data-draft-preview]').forEach((button) => {
+        button.addEventListener('click', () => {
+            instances.replaceChildren(...JSON.parse(button.dataset.draftUrls).map((item) => new Option(item.label, item.url)));
+            instances.value = choices.get(button.dataset.draftTitle) ?? instances.options[instances.options.length - 1].value;
+            preview.dataset.selectedTitle = button.dataset.draftTitle;
+            preview.querySelector('[data-draft-heading]').textContent = button.dataset.draftTitle;
+            update();
+            preview.showModal();
+        });
+    });
+    instances.addEventListener('change', () => { choices.set(preview.dataset.selectedTitle, instances.value); update(); });
+    language.addEventListener('change', update);
+    preview.querySelector('[data-draft-print]').addEventListener('click', () => frame.contentWindow?.print());
+    const requested = new URLSearchParams(window.location.search).get('document');
+    if (requested) { document.getElementById(`prepare-${requested}`)?.showModal(); }
+});

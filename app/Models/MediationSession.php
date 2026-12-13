@@ -10,7 +10,7 @@ class MediationSession extends Model
 {
     protected $table = 'mediation_sessions';
 
-    protected $fillable = ['case_id', 'hearing_type', 'title', 'scheduled_at', 'location', 'notes', 'status', 'created_by'];
+    protected $fillable = ['case_id', 'hearing_type', 'title', 'scheduled_at', 'notes', 'status', 'created_by'];
 
     protected $casts = [
         'scheduled_at' => 'datetime',

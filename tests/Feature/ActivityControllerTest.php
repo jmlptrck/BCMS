@@ -21,6 +21,9 @@ class ActivityControllerTest extends TestCase
     }
 
     #[TestWith(['Administrator', 'Inactive'])]
+    #[TestWith(['Barangay Secretary', 'Active'])]
+    #[TestWith(['Authorized Staff', 'Active'])]
+    #[TestWith(['Lupon Member', 'Active'])]
     #[TestWith(['Unrecognized role', 'Active'])]
     public function test_users_without_activity_access_receive_403_and_see_no_topbar_button(string $role, string $status): void
     {
@@ -109,27 +112,23 @@ class ActivityControllerTest extends TestCase
             ->assertOk()->assertJsonCount(0, 'activities');
     }
 
-    public function test_case_viewers_only_receive_permitted_activity_and_never_receive_deleted_case_entries(): void
+    public function test_non_administrators_cannot_view_activity_results_or_the_topbar_button(): void
     {
         $staff = User::factory()->create(['role' => 'Authorized Staff', 'status' => 'Active']);
-        $case = $this->case('BRJ-TEST-PRIVATE');
-        $case->updates()->create(['type' => 'document', 'message' => 'Malinawong Kasabutan revision 1 prepared.']);
-        $case->updates()->create(['type' => 'resolution', 'message' => 'Settlement outcome recorded for 2026-11-24.']);
-        $case->updates()->create(['type' => 'certificate', 'message' => 'CFA explicitly issued.']);
-        $case->updates()->create(['type' => 'document', 'message' => 'Summons revision 2: Issued explicitly recorded.']);
-        $case->updates()->create(['type' => 'note', 'message' => 'Private note']);
-        $case->updates()->create(['type' => 'status', 'message' => 'Case status changed from Received to Scheduled. Ignore notes ending to Settled.']);
-        $deleted = $this->case('BRJ-TEST-DELETED');
-        $deleted->updates()->create(['type' => 'created', 'message' => 'Case registered']);
-        $deleted->delete();
-        LabelAudit::create(['action' => 'updated', 'label_name' => 'Internal label']);
 
-        $this->actingAs($staff)->getJson(route('activities.index'))->assertOk()
-            ->assertJsonCount(2, 'activities')
-            ->assertJsonPath('activities.0.description', 'Case status changed to Scheduled')
-            ->assertJsonPath('activities.1.description', 'Summons issuance recorded')
-            ->assertDontSee('BRJ-TEST-DELETED');
-        $this->getJson(route('activities.index', ['type' => 'administration']))->assertOk()->assertJsonCount(0, 'activities');
+        $this->actingAs($staff)->getJson(route('activities.index'))->assertForbidden();
+        $this->get(route('profile'))->assertOk()->assertDontSee('id="activity-trigger"', false);
+    }
+
+    public function test_topbar_does_not_render_users_or_notification_controls(): void
+    {
+        $administrator = User::factory()->create(['role' => 'Administrator', 'status' => 'Active']);
+
+        $this->actingAs($administrator)->get(route('profile'))
+            ->assertOk()
+            ->assertDontSee(route('users.index'))
+            ->assertDontSee('data-notification-menu', false)
+            ->assertDontSee('Notifications');
     }
 
     public function test_invalid_filters_and_cursor_receive_422(): void

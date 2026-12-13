@@ -25,6 +25,7 @@
             <div class="rounded-xl border border-slate-200 p-3"><div class="text-slate-500">Daily schedule status</div><div class="mt-1 font-semibold text-slate-900">{{ $dailyTime }} · {{ now()->format('H:i') >= $dailyTime && (!$lastAutomaticBackup || substr($lastAutomaticBackup['created_at'], 0, 10) !== now()->toDateString()) ? 'Due' : 'Configured' }}</div></div>
         </div>
         <p class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Live database protection:</strong> this NativePHP runtime uses standard SQLite; SQLCipher is not present. The database file itself is therefore not encrypted by this feature. Encrypted backup files use AES-256-GCM with a key protected for the current Windows user. Windows EFS is unavailable on this computer; have an authorized administrator verify BitLocker protection before storing confidential records here.</p>
+        <p class="mt-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900"><strong>Backup coverage limitation:</strong> current backups contain the SQLite database but do not bundle externally stored scans or uploaded supporting files. Those files may need separate protected copies for complete recovery.</p>
     </section>
 
     <div class="grid gap-5 xl:grid-cols-2">
@@ -79,7 +80,7 @@
                         <tr>
                             <td class="px-4 py-3"><div class="font-semibold text-slate-900">{{ $backup['filename'] ?? 'Backup operation' }}</div><div class="text-xs text-slate-500">{{ $backup['created_at'] ?? '' }} · {{ $backup['responsible_user'] ?? (!empty($backup['user_id']) ? 'Account #'.$backup['user_id'] : 'Automatic system task') }}</div>@if(!empty($backup['error']))<div class="mt-1 text-xs text-red-700">{{ $backup['error'] }}</div>@endif</td>
                             <td class="px-4 py-3">{{ $backup['type'] ?? '—' }}<div class="max-w-60 truncate text-xs text-slate-500" title="{{ $backup['destination'] ?? '' }}">{{ $backup['destination'] ?? '—' }}</div></td>
-                            <td class="px-4 py-3">{{ number_format(((int) ($backup['size'] ?? 0)) / 1024, 1) }} KB</td>
+                            <td class="px-4 py-3">{{ number_format(((int) ($backup['size'] ?? 0)) / 1024, 1) }} KB @if(!empty($backup['sha256']))<div class="max-w-48 truncate text-xs text-slate-500" title="SHA-256 {{ $backup['sha256'] }}">SHA-256 {{ substr($backup['sha256'], 0, 16) }}…</div>@endif</td>
                             <td class="px-4 py-3">@if(($backup['verified'] ?? false) && ($backup['integrity'] ?? '') === 'ok')<span class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">Verified · Encrypted</span>@elseif(($backup['encrypted'] ?? false))<span class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">Not verified</span>@else<span class="rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-800">Unavailable</span>@endif</td>
                             <td class="px-4 py-3"><span class="rounded-full px-2.5 py-1 text-xs font-semibold {{ ($backup['result'] ?? '') === 'Successful' ? 'bg-emerald-100 text-emerald-800' : (($backup['result'] ?? '') === 'Expired' ? 'bg-slate-100 text-slate-700' : 'bg-red-100 text-red-800') }}">{{ $backup['result'] ?? 'Unknown' }}</span></td>
                             <td class="px-4 py-3"><div class="flex flex-wrap gap-2">
@@ -101,6 +102,42 @@
     <section aria-labelledby="recovery-tests-heading" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 id="recovery-tests-heading" class="text-lg font-bold text-slate-900">E. Backup and Recovery Testing</h2>
         <p class="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"><strong>Recovery test status: Not yet tested.</strong> Backup verification checks encryption, SQLite integrity, and the BJMS schema in a temporary location. A full packaged-app recovery and sign-in test has not been run, so the system does not mark recovery as tested.</p>
+    </section>
+
+    <section aria-labelledby="integrity-check-heading" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <h2 id="integrity-check-heading" class="text-lg font-bold text-slate-900">F. Data Integrity Check</h2>
+                <p class="mt-1 text-sm text-slate-600">Checks the active SQLite database and key BCMS relationships. This check is read-only and does not repair or remove records.</p>
+            </div>
+            <form method="POST" action="{{ route('maintenance.integrity-check') }}">
+                @csrf
+                <button class="rounded-lg bg-[#800000] px-4 py-2 text-sm font-semibold text-white hover:bg-[#650000]">Run integrity check</button>
+            </form>
+        </div>
+        @if($integrityReport)
+            <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
+                <span class="rounded-full px-3 py-1 font-semibold {{ $integrityReport['status'] === 'Passed' ? 'bg-emerald-100 text-emerald-800' : ($integrityReport['status'] === 'Failed' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900') }}">{{ $integrityReport['status'] }}</span>
+                <span class="text-slate-600">Last completed {{ \Illuminate\Support\Carbon::parse($integrityReport['completed_at'])->timezone(config('app.timezone'))->format('M j, Y g:i A') }}</span>
+            </div>
+            <div class="mt-4 space-y-3">
+                @foreach($integrityReport['checks'] as $check)
+                    <details class="rounded-xl border border-slate-200 p-3" @if($check['status'] !== 'Passed') open @endif>
+                        <summary class="cursor-pointer text-sm font-semibold text-slate-800">{{ $check['name'] }} <span class="ml-2 text-xs {{ $check['status'] === 'Passed' ? 'text-emerald-700' : ($check['status'] === 'Failed' ? 'text-red-700' : 'text-amber-800') }}">{{ $check['status'] }}</span></summary>
+                        <ul class="mt-3 space-y-2">
+                            @foreach($check['findings'] as $finding)
+                                <li class="rounded-lg bg-slate-50 p-3 text-sm">
+                                    <p class="font-medium text-slate-800">{{ $finding['issue'] }} @if($finding['record_id'])<span class="text-xs text-slate-500">Record ID: {{ $finding['record_id'] }}</span>@endif</p>
+                                    <p class="mt-1 text-xs text-slate-600">{{ $finding['recommendation'] }}</p>
+                                </li>
+                            @endforeach
+                        </ul>
+                    </details>
+                @endforeach
+            </div>
+        @else
+            <p class="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">No integrity check has been run yet.</p>
+        @endif
     </section>
 </div>
 @endsection

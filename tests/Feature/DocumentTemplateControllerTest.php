@@ -118,15 +118,17 @@ class DocumentTemplateControllerTest extends TestCase
     }
 
     #[TestWith(['reklamo', 'en'])]
-    #[TestWith(['reklamo', 'fil'])]
+    #[TestWith(['reklamo', 'ceb'])]
     #[TestWith(['notice', 'en'])]
-    #[TestWith(['notice', 'fil'])]
+    #[TestWith(['notice', 'ceb'])]
+    #[TestWith(['conciliation_notice', 'en'])]
+    #[TestWith(['conciliation_notice', 'ceb'])]
     #[TestWith(['summons', 'en'])]
-    #[TestWith(['summons', 'fil'])]
+    #[TestWith(['summons', 'ceb'])]
     #[TestWith(['return', 'en'])]
-    #[TestWith(['return', 'fil'])]
+    #[TestWith(['return', 'ceb'])]
     #[TestWith(['settlement', 'en'])]
-    #[TestWith(['settlement', 'fil'])]
+    #[TestWith(['settlement', 'ceb'])]
     public function test_preview_renders_each_template_with_sample_data(string $type, string $language): void
     {
         $administrator = User::factory()->create(['role' => 'Administrator', 'status' => 'Active']);
@@ -144,6 +146,7 @@ class DocumentTemplateControllerTest extends TestCase
 
     #[TestWith(['reklamo', 'Executed on the 15 day of January, 2026.'])]
     #[TestWith(['notice', '9:00 o’clock in the morning on February 20, 2026'])]
+    #[TestWith(['conciliation_notice', 'before the Pangkat on February 20, 2026 at 9:00 o’clock in the morning'])]
     #[TestWith(['summons', 'on the 20 day of February, 2026 at 9:00'])]
     #[TestWith(['return', 'respondent Sample Respondent on the 10 day of February, 2026.'])]
     #[TestWith(['settlement', 'Executed this 20 day of February, 2026.'])]

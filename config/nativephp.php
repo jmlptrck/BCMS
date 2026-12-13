@@ -9,7 +9,7 @@ return [
      * Increment this value every time you release a new version of your app.
      */
     // Bump this when migrations change so packaged installs run NativePHP's automatic migration step.
-    'version' => env('NATIVEPHP_APP_VERSION', '1.0.4'),
+    'version' => env('NATIVEPHP_APP_VERSION', '1.0.7'),
     'running' => filter_var(env('NATIVEPHP_RUNNING', false), FILTER_VALIDATE_BOOLEAN),
 
     /**

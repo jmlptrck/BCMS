@@ -30,8 +30,40 @@ class CertificateDocumentTest extends TestCase
         $this->assertStringContainsString('Manual Complainant', $certificate->rendered_text);
         $this->assertStringContainsString('Manual Respondent', $certificate->rendered_text);
         $this->assertStringNotContainsString('Certificate Complainant', $certificate->rendered_text);
+        $this->assertStringContainsString('Republic of the Philippines', $certificate->rendered_text);
+        $this->assertStringContainsString('Barangay of Colorado', $certificate->rendered_text);
+        $this->assertStringContainsString('KP Form No. 20-A', $certificate->rendered_text);
+        $this->assertStringContainsString('Pangkat Secretary', $certificate->rendered_text);
         $this->get(route('cases.certificates.show', [$case, $certificate]))
-            ->assertOk()->assertSee('Manual Complainant')->assertSee('Manual Respondent');
+            ->assertOk()->assertSee('Manual Complainant')->assertSee('Manual Respondent')->assertSee('KP Form No. 20-A');
+    }
+
+    public function test_rejected_settlement_uses_the_kp_form_twenty_wording(): void
+    {
+        $user = $this->authorizedCertificateUser();
+        $case = $this->createCaseWithFinalOutcome();
+        $case->resolution()->create([
+            'settlement_agreement' => 'The parties agreed on a payment plan.',
+            'final_resolution' => 'The parties reached an amicable settlement.',
+            'settlement_date' => '2026-11-20',
+            'successful_settlement' => true,
+            'recorded_by' => $user->id,
+        ]);
+
+        $this->actingAs($user)->post(route('cases.certificates.review', $case), [
+            'eligibility_verified' => '1',
+            'certificate_type' => 'repudiated_settlement',
+            'basis_details' => 'The settlement was repudiated.',
+        ])->assertRedirect();
+        $certificate = $case->certificates()->sole();
+        $this->actingAs($user)->post(route('cases.certificates.store', $case))
+            ->assertRedirect(route('cases.certificates.show', [$case, $certificate]));
+
+        $renderedText = $certificate->fresh()->rendered_text;
+        $this->assertStringContainsString('KP Form No. 20', $renderedText);
+        $this->assertStringContainsString('A settlement was reached.', $renderedText);
+        $this->assertStringContainsString('The settlement has been repudiated in a statement sworn to before the Punong Barangay', $renderedText);
+        $this->assertStringContainsString('Lupon Secretary', $renderedText);
     }
 
     public function test_native_printing_and_local_pdf_export_do_not_issue_the_certificate(): void
@@ -82,7 +114,7 @@ class CertificateDocumentTest extends TestCase
                 'issued_at' => null,
             ]);
             Http::assertSent(fn (ClientRequest $request): bool => str_ends_with($request->url(), '/dialog/save')
-                && $request['defaultPath'] === 'CFA-'.$case->case_number.'.pdf');
+                && $request['defaultPath'] === 'CFA-kp-form-20-a-failed-conciliation-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $case->case_number).'.pdf');
             Http::assertSent(fn (ClientRequest $request): bool => str_ends_with($request->url(), '/system/print-to-pdf')
                 && str_contains(base64_decode($request['html']), $case->case_number)
                 && ! str_contains(base64_decode($request['html']), 'Save as PDF'));
@@ -192,7 +224,6 @@ class CertificateDocumentTest extends TestCase
         $case->mediationSessions()->create([
             'title' => 'Final conciliation hearing',
             'scheduled_at' => '2026-11-20 10:00:00',
-            'location' => 'Barangay hall',
             'status' => 'Under Conciliation',
         ]);
 

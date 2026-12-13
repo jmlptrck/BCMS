@@ -4,8 +4,6 @@
 <div class="space-y-4">
     @include('layouts.module-header', [
         'title' => 'Resolution records',
-        'actionLabel' => 'Record resolution',
-        'actionUrl' => auth()->user()->canAccess('manage_resolutions') ? route('resolutions.create') : null,
     ])
 
     <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

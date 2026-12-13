@@ -28,7 +28,7 @@
 
     @if($caseCertificate->prepared_at && ! $templateApproved)
         <div class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 print:hidden">
-            This document is based on a template that has not been explicitly confirmed as barangay-approved. It is a draft for review and must not be represented as an official certificate.
+            This draft uses a template that has not been confirmed by an authorized certificate manager. You can still edit the draft; template confirmation is required before approval or issuance.
         </div>
     @endif
 
@@ -36,15 +36,16 @@
         <section class="rounded-xl border border-slate-200 bg-white p-4 print:hidden">
             <h2 class="font-semibold text-slate-900">Eligibility review recorded</h2>
             <p class="mt-1 text-sm text-slate-600">This review does not itself establish legal eligibility. Prepare a draft only after confirming the applicable requirements and recorded proceedings.</p>
+            <div class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                <p><strong>Selected CFA form:</strong> {{ $certificateType }}</p>
+                @if(filled($basisDetails))
+                    <p class="mt-1 whitespace-pre-line"><strong>Supporting facts:</strong> {{ $basisDetails }}</p>
+                @endif
+            </div>
             @if($canPrepare)
-                <form method="POST" action="{{ route('cases.certificates.store', $case) }}" class="mt-3 space-y-2" data-confirm="Prepare an unsuccessful conciliation CFA draft using the recorded case details?">
+                <form method="POST" action="{{ route('cases.certificates.store', $case) }}" class="mt-3 space-y-2" data-confirm="Prepare the selected CFA draft using the recorded case details?">
                     @csrf
-                    <label for="certificate-type" class="block text-xs font-semibold text-slate-700">CFA document type</label>
-                    <select id="certificate-type" name="certificate_type" required class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 sm:max-w-md">
-                        <option value="unsuccessful_conciliation" @selected(old('certificate_type', 'unsuccessful_conciliation') === 'unsuccessful_conciliation')>Unsuccessful conciliation (no settlement)</option>
-                    </select>
-                    @error('certificate_type')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
-                    <p class="text-xs leading-5 text-slate-600">Case details and recorded conciliation information will be filled in automatically. Review the preview before saving or printing.</p>
+                    <p class="text-xs leading-5 text-slate-600">Case information is filled in automatically. Review the generated draft and supporting facts before approval or printing.</p>
                     <button type="submit" class="rounded-lg bg-[#800000] px-3 py-2 text-sm font-semibold text-white">Prepare selected CFA</button>
                 </form>
             @endif
@@ -56,6 +57,14 @@
             <p class="font-semibold">{{ $certificateType }}</p>
             <p class="mt-1">The preview is filled from this case’s recorded details. Check the names, dates, conciliation record, and grounds before saving or printing.</p>
         </div>
+        @if($caseCertificate->status === 'Draft' && auth()->user()->canManageCertificates() && ! $case->closed_at && $case->status !== 'Closed')
+            <form method="POST" action="{{ route('cases.certificates.store', $case) }}" class="rounded-xl border border-amber-200 bg-amber-50 p-4 print:hidden" data-confirm="Refresh this draft from the current CFA template and case records? This will replace any manual edits in the draft.">
+                @csrf
+                <input type="hidden" name="refresh_draft" value="1">
+                <p class="text-sm text-amber-950">This saved draft keeps the wording it had when first prepared. Refresh it to apply the latest CFA template.</p>
+                <button type="submit" class="mt-3 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-950">Refresh draft from current template</button>
+            </form>
+        @endif
         <section id="certificate-preview" class="scroll-mt-24">
             <iframe id="certificate-paper" title="Certificate to File Action print preview" sandbox="allow-same-origin allow-modals"
                 srcdoc="{{ view('cases.certificates.document', compact('case', 'caseCertificate', 'paperSize', 'templateApproved'))->render() }}"
@@ -86,12 +95,12 @@
         @if(auth()->user()->canManageCertificates() && ! $case->closed_at && $case->status !== 'Closed')
             <div class="mt-4 flex flex-wrap gap-2">
                 @if($caseCertificate->status === 'Draft' && $approvalAvailable)
-                    <form method="POST" action="{{ route('cases.certificates.approve', [$case, $caseCertificate]) }}" data-confirm="Approve this CFA draft using the currently configured barangay-approved template?">
+                    <form method="POST" action="{{ route('cases.certificates.approve', [$case, $caseCertificate]) }}" data-confirm="Approve this CFA draft using the currently configured template?">
                         @csrf
                         <button type="submit" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">Approve certificate</button>
                     </form>
                 @elseif($caseCertificate->status === 'Draft')
-                    <p class="text-sm text-amber-900">Approval is unavailable until this draft's exact template is explicitly confirmed as barangay-approved in Settings.</p>
+                    <p class="text-sm text-amber-900">Approval is unavailable until an authorized certificate manager confirms this exact template in Settings.</p>
                 @elseif($caseCertificate->status === 'Approved')
                     <form method="POST" action="{{ route('cases.certificates.issue', [$case, $caseCertificate]) }}" data-confirm="Record that this approved CFA has actually been issued?">
                         @csrf

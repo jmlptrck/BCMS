@@ -3,8 +3,11 @@
 namespace App\Services;
 
 use App\Models\CaseModel;
+use App\Models\CaseUpdate;
+use App\Models\MediationSession;
 use DateTimeImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 
 class CaseProcedureTimeline
 {
@@ -16,39 +19,65 @@ class CaseProcedureTimeline
      */
     public function forCase(CaseModel $case): array
     {
-        $mediationStart = $case->mediationSessions()
+        return $this->forCases(new Collection([$case]))[$case->id];
+    }
+
+    /**
+     * @param  Collection<int, CaseModel>  $cases
+     * @return array<int, array{
+     *     mediation: array{start_date: ?DateTimeImmutable, elapsed_days: ?int, deadline_date: ?DateTimeImmutable, days_until_deadline: ?int},
+     *     conciliation: array{start_date: ?DateTimeImmutable, elapsed_days: ?int, opens_at: ?DateTimeImmutable, days_until_open: ?int, deadline_date: ?DateTimeImmutable, days_until_deadline: ?int}
+     * }>
+     */
+    public function forCases(Collection $cases): array
+    {
+        $caseIds = $cases->modelKeys();
+        if ($caseIds === []) {
+            return [];
+        }
+
+        $mediationStarts = MediationSession::query()
+            ->selectRaw('case_id, MIN(scheduled_at) as start_date')
+            ->whereIn('case_id', $caseIds)
             ->where(function (Builder $query): void {
                 $query->where('hearing_type', 'Mediation')->orWhereNull('hearing_type');
             })
             ->whereNotIn('status', ['Cancelled', 'Postponed', 'No-show'])
-            ->oldest('scheduled_at')
-            ->value('scheduled_at');
+            ->groupBy('case_id')
+            ->pluck('start_date', 'case_id');
 
-        $pangkatConstitutedAt = $case->updates()
+        $conciliationStarts = CaseUpdate::query()
+            ->selectRaw('case_id, MAX(created_at) as start_date')
+            ->whereIn('case_id', $caseIds)
             ->where('type', 'status')
             ->where('message', 'like', '% to Pending Conciliation.%')
-            ->latest('id')
-            ->value('created_at');
+            ->groupBy('case_id')
+            ->pluck('start_date', 'case_id');
 
-        $mediationStartDate = $this->date($mediationStart);
-        $conciliationStartDate = $this->date($pangkatConstitutedAt);
+        return $cases->mapWithKeys(function (CaseModel $case) use ($mediationStarts, $conciliationStarts): array {
+            $mediationStartDate = $this->date($mediationStarts->get($case->id));
+            $conciliationStartDate = $this->date($conciliationStarts->get($case->id));
+            $mediationDeadline = $mediationStartDate?->modify('+15 days');
+            $conciliationOpen = $conciliationStartDate?->modify('+15 days');
+            $conciliationDeadline = $conciliationStartDate?->modify('+30 days');
 
-        return [
-            'mediation' => [
-                'start_date' => $mediationStartDate,
-                'elapsed_days' => $this->elapsedDays($mediationStartDate),
-                'deadline_date' => $mediationStartDate?->modify('+15 days'),
-                'days_until_deadline' => $this->daysUntil($mediationStartDate?->modify('+15 days')),
-            ],
-            'conciliation' => [
-                'start_date' => $conciliationStartDate,
-                'elapsed_days' => $this->elapsedDays($conciliationStartDate),
-                'opens_at' => $conciliationStartDate?->modify('+15 days'),
-                'days_until_open' => $this->daysUntil($conciliationStartDate?->modify('+15 days')),
-                'deadline_date' => $conciliationStartDate?->modify('+30 days'),
-                'days_until_deadline' => $this->daysUntil($conciliationStartDate?->modify('+30 days')),
-            ],
-        ];
+            return [$case->id => [
+                'mediation' => [
+                    'start_date' => $mediationStartDate,
+                    'elapsed_days' => $this->elapsedDays($mediationStartDate),
+                    'deadline_date' => $mediationDeadline,
+                    'days_until_deadline' => $this->daysUntil($mediationDeadline),
+                ],
+                'conciliation' => [
+                    'start_date' => $conciliationStartDate,
+                    'elapsed_days' => $this->elapsedDays($conciliationStartDate),
+                    'opens_at' => $conciliationOpen,
+                    'days_until_open' => $this->daysUntil($conciliationOpen),
+                    'deadline_date' => $conciliationDeadline,
+                    'days_until_deadline' => $this->daysUntil($conciliationDeadline),
+                ],
+            ]];
+        })->all();
     }
 
     private function date(?string $date): ?DateTimeImmutable

@@ -16,12 +16,12 @@ class CaseDocument extends Model
 
     public function revisionSeriesKey(): string
     {
-        return json_encode([
-            $this->type,
-            $this->hearing_id,
-            $this->party_id,
-            $this->type === 'return' ? ($this->snapshot['service']['id'] ?? null) : null,
-        ], JSON_THROW_ON_ERROR);
+        return self::seriesKey($this->type, $this->hearing_id, $this->party_id, $this->snapshot['service']['id'] ?? null);
+    }
+
+    public static function seriesKey(string $type, ?int $hearing = null, ?int $party = null, ?int $service = null): string
+    {
+        return json_encode([$type, $hearing, $party, $type === 'return' ? $service : null], JSON_THROW_ON_ERROR);
     }
 
     public function case(): BelongsTo

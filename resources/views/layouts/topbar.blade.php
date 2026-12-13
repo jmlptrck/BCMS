@@ -5,7 +5,6 @@
         ['label' => 'Hearings', 'route' => 'hearings.index', 'section' => 'hearings.*', 'icon' => 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z'],
         ['label' => 'Resolutions', 'route' => 'resolutions.index', 'section' => 'resolutions.*', 'icon' => 'm8 12 3 3 5-6m5 3a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
         ['label' => 'Categories', 'route' => 'categories.index', 'section' => 'categories.*', 'icon' => 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
-        ['label' => 'Users', 'route' => 'users.index', 'section' => 'users.*', 'icon' => 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-8 9a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4m4-5v4m-2-2h4'],
     ];
     if (auth()->user()->can('manage-ltia-presentations')) {
         array_splice($navigation, 4, 0, [[
@@ -57,28 +56,6 @@
                 </button>
             @endif
 
-            @if(auth()->user()->status === 'Active')
-                <details data-notification-menu data-feed="{{ route('notifications.feed') }}" class="settings-menu">
-                    <summary class="topbar-link topbar-action relative cursor-pointer list-none" aria-label="Notifications" title="Notifications">
-                        <svg aria-hidden="true" class="topbar-link-icon size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
-                        </svg>
-                        <span data-notification-count hidden class="absolute -top-1 -right-1 min-w-4 rounded-full bg-amber-300 px-1 text-center text-[10px] font-bold text-slate-950"></span>
-                    </summary>
-                    <div class="settings-dropdown absolute top-full right-3 z-50 mt-2 w-96 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-2xl border border-rose-100 bg-white text-slate-900 shadow-2xl shadow-slate-950/25 sm:right-5 lg:right-6">
-                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-rose-50 p-3">
-                            <h2 class="text-sm font-semibold">Notifications</h2>
-                            <form method="POST" action="{{ route('notifications.read-all') }}">
-                                @csrf
-                                <button type="submit" class="text-xs font-semibold text-[#800000]">Mark all as read</button>
-                            </form>
-                        </div>
-                        <div data-notification-preview class="max-h-[55vh] overflow-y-auto"><p class="p-3 text-sm text-slate-600">Loading notifications…</p></div>
-                        <a href="{{ route('notifications.index') }}" class="block border-t border-slate-200 px-3 py-2.5 text-center text-sm font-semibold text-[#800000] hover:bg-rose-50">View all notifications</a>
-                    </div>
-                </details>
-            @endif
-
             @if($switchAccountsEnabled)
                 <details class="account-switch-menu">
                     <summary aria-label="Switch account" title="Switch account" class="topbar-link topbar-action cursor-pointer list-none">
@@ -90,7 +67,7 @@
                     <div class="settings-dropdown absolute top-full right-3 z-50 mt-2 w-80 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-2xl border border-rose-100 bg-white text-slate-900 shadow-2xl shadow-slate-950/25 sm:right-5 lg:right-6">
                         <div class="border-b border-rose-100 bg-rose-50 px-3 py-2.5">
                             <h2 class="text-sm font-semibold">Switch account</h2>
-                            <p class="mt-1 text-xs text-slate-600">Local testing only. Selecting an account switches immediately.</p>
+                            <p class="mt-1 text-xs text-slate-600">{{ auth()->user()->isActiveAdministrator() ? 'Select a local test account to switch immediately.' : 'Select an account to sign out and enter its password.' }}</p>
                         </div>
                         <div class="max-h-[60vh] space-y-0.5 overflow-y-auto p-1.5">
                             @foreach($switchAccounts as $switchAccount)

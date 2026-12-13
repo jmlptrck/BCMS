@@ -6,7 +6,6 @@ use App\Models\CaseCategory;
 use App\Models\CaseModel;
 use App\Models\MediationSession;
 use App\Models\User;
-use App\Services\ComplaintApproval;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -49,10 +48,6 @@ class ConsultationRevisionsTest extends TestCase
         $this->post('/cases', $this->payload())->assertSessionHasNoErrors();
         $case = CaseModel::sole();
         $administrator = auth()->user();
-        $captain = User::factory()->create(['role' => 'Barangay Captain', 'status' => 'Active']);
-        $this->actingAs($captain)->post(route('cases.authentication.complaint', $case), [
-            'decision' => 'accept', 'confirmed' => 1, 'checklist' => array_keys(ComplaintApproval::CHECKLIST),
-        ])->assertSessionHasNoErrors();
         $this->actingAs($administrator);
         $this->assertNull($case->complainant_id);
         $this->assertDatabaseCount('residents', 0);
@@ -70,7 +65,7 @@ class ConsultationRevisionsTest extends TestCase
         $old = $this->complaint(['status' => 'Closed', 'case_outcome' => 'Settled']);
         $new = $this->complaint(['complaint_date' => now()->format('Y').'-03-01', 'status' => 'Received']);
         foreach ([$old, $new] as $case) {
-            $case->mediationSessions()->create(['title' => 'Legacy title', 'scheduled_at' => now()->addDay(), 'location' => 'Hall']);
+            $case->mediationSessions()->create(['title' => 'Legacy title', 'scheduled_at' => now()->addDay()]);
         }
         $this->get('/dashboard?year=2025')->assertOk()->assertViewHas('totalCaseCount', 1)
             ->assertViewHas('monthlyStats', fn ($counts) => $counts[2] === 1 && array_sum($counts) === 1)
@@ -105,7 +100,7 @@ class ConsultationRevisionsTest extends TestCase
         $this->post('/hearings', [
             'case_id' => $case->id, 'title' => 'Ignored manual title',
             'scheduled_date' => '2026-12-01', 'scheduled_hour' => 9, 'scheduled_minute' => 0,
-            'scheduled_period' => 'AM', 'location' => 'Hall',
+            'scheduled_period' => 'AM',
         ])->assertSessionHasNoErrors();
         $hearing = MediationSession::sole();
         $this->assertSame('Noise Complaint', $hearing->title);
@@ -136,7 +131,7 @@ class ConsultationRevisionsTest extends TestCase
         $schedule = [
             'case_id' => $case->id,
             'scheduled_date' => '2026-12-01', 'scheduled_hour' => 9, 'scheduled_minute' => 0,
-            'scheduled_period' => 'AM', 'location' => 'Hall', 'hearing_type' => 'Mediation',
+            'scheduled_period' => 'AM', 'hearing_type' => 'Mediation',
         ];
         $this->post('/hearings', $schedule)->assertSessionHasNoErrors();
         $hearing = MediationSession::sole();
@@ -146,9 +141,7 @@ class ConsultationRevisionsTest extends TestCase
         ]))->assertSessionHasNoErrors();
         $this->assertSame('Rescheduled', $hearing->fresh()->status);
         $this->assertSame('Scheduled', $case->fresh()->status);
-        $this->put(route('hearings.update', $hearing), array_replace($schedule, [
-            'scheduled_hour' => 10, 'status' => 'Completed',
-        ]))->assertSessionHasNoErrors();
+        $this->patch(route('hearings.status', $hearing), ['status' => 'Completed'])->assertSessionHasNoErrors();
         $this->assertSame('Completed', $hearing->fresh()->status);
         $this->assertSame('Scheduled', $case->fresh()->status);
         $this->assertSame('Pending', $case->fresh()->case_outcome);

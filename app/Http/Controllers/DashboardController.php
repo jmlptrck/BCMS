@@ -29,14 +29,14 @@ class DashboardController extends Controller
         $upcomingHearings = MediationSession::with('case')->whereHas('case', $filter)
             ->whereNotIn('status', ['Completed', 'Cancelled'])->where('scheduled_at', '>=', now())->orderBy('scheduled_at')->take(5)->get();
 
-        $statusTotals = (clone $cases)->select('status', 'approval_status')
+        $statusTotals = (clone $cases)->select('status')
             ->selectRaw(
                 "CASE WHEN status = 'Closed' AND EXISTS (
                     SELECT 1 FROM case_updates WHERE case_id = cases.id AND type = 'closure' AND message LIKE ?
                 ) THEN 'Referred' ELSE case_outcome END AS report_outcome, COUNT(*) AS total",
                 ['Case closed from Referred on %'],
             )
-            ->groupBy('status', 'approval_status', 'report_outcome')->get();
+            ->groupBy('status', 'report_outcome')->get();
         $totalCaseCount = $statusTotals->sum('total');
         $caseCounts = $statusTotals->groupBy(fn (CaseModel $case): string => match ($case->isRejected() ? CaseModel::REJECTED : $case->status) {
             'Received', 'Pending', 'Under Assessment', 'Pending Mediation', 'Scheduled',

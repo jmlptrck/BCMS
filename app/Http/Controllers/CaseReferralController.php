@@ -36,7 +36,6 @@ class CaseReferralController extends Controller
             'receiving_office' => ['required', 'string', 'max:255'],
             'referral_date' => ['required', 'date_format:Y-m-d'],
             'reference_number' => ['nullable', 'string', 'max:255'],
-            'remarks' => ['nullable', 'string', 'max:5000'],
         ]);
 
         $referral = DB::transaction(function () use ($case, $validated): ?CaseReferral {
@@ -51,7 +50,6 @@ class CaseReferralController extends Controller
                 ->where('receiving_office', $validated['receiving_office'])
                 ->whereDate('referral_date', $validated['referral_date'])
                 ->where('reference_number', $validated['reference_number'] ?? null)
-                ->where('remarks', $validated['remarks'] ?? null)
                 ->first();
 
             if ($existingReferral) {
@@ -79,7 +77,7 @@ class CaseReferralController extends Controller
                 ->with('info', 'This referral is already recorded; no duplicate was created.');
         }
 
-        return redirect()->route($case->approval_status === CaseModel::ACCEPTED ? 'cases.open' : 'cases.show', $case)
+        return redirect()->route($case->permitsCaseProcessing() ? 'cases.open' : 'cases.show', $case)
             ->with('success', 'Referral recorded as pending.');
     }
 
@@ -127,7 +125,7 @@ class CaseReferralController extends Controller
             return back()->withErrors(['referral' => 'Only pending referrals on an open case can be completed.']);
         }
 
-        return ($case->approval_status === CaseModel::ACCEPTED ? redirect()->route('cases.open', $case) : back())
+        return ($case->permitsCaseProcessing() ? redirect()->route('cases.open', $case) : back())
             ->with('success', 'Referral marked completed.');
     }
 }

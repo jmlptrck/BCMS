@@ -36,9 +36,6 @@ class ActivityController extends Controller
         'label' => 'Case labels',
         'assessment' => 'Assessments',
         'case' => 'Case updates',
-        CaseUpdate::AUTHENTICATED => 'Case authentication',
-        CaseUpdate::AUTHENTICATION_RETURNED => 'Returned for correction',
-        CaseUpdate::CLOSED_CASE_CORRECTION => 'Closed case correction',
         CaseUpdate::COMPLAINT_ACCEPTED => 'Complaint accepted',
         CaseUpdate::COMPLAINT_REJECTED => 'Complaint rejected',
         'administration' => 'Administration',
@@ -108,10 +105,10 @@ class ActivityController extends Controller
             'Case labels assigned' => ['gray'],
         ],
         'assessment' => ['Initial case assessment recorded' => ['purple']],
-        'case' => ['Case information updated' => ['gray']],
-        CaseUpdate::AUTHENTICATED => ['Case changes authenticated' => ['green']],
-        CaseUpdate::AUTHENTICATION_RETURNED => ['Case returned for correction' => ['orange']],
-        CaseUpdate::CLOSED_CASE_CORRECTION => ['Closed case correction submitted' => ['purple']],
+        'case' => [
+            'Case information reviewed' => ['gray', ['Case information reviewed without changes.']],
+            'Case information updated' => ['gray'],
+        ],
         CaseUpdate::COMPLAINT_ACCEPTED => ['Complaint accepted for KP proceedings' => ['green']],
         CaseUpdate::COMPLAINT_REJECTED => ['Complaint rejected for KP proceedings' => ['red']],
     ];
@@ -120,12 +117,12 @@ class ActivityController extends Controller
     public static function visibleTypes(User $user): array
     {
         return array_filter(self::TYPES, static fn (string $type): bool => match ($type) {
-            'hearing', 'service' => $user->canAccess('manage_hearings') || $user->canAuthenticateCases(),
-            'document_export' => $user->hasRole('Administrator') || $user->canAuthenticateCases()
+            'hearing', 'service' => $user->canAccess('manage_hearings'),
+            'document_export' => $user->hasRole('Administrator') || $user->canAccess('manage_cases')
                 || collect(CaseDocumentService::TYPES)->keys()->contains(
                     fn (string $documentType): bool => $user->canAccess(CaseDocumentService::permissionForType($documentType)),
                 ),
-            'resolution', 'outcome' => $user->canAccess('manage_resolutions') || $user->canAuthenticateCases(),
+            'resolution', 'outcome' => $user->canAccess('manage_resolutions'),
             'certificate' => $user->hasRole('Administrator') || $user->canManageCertificates(),
             'administration' => $user->canAccess('manage_settings'),
             default => true,
@@ -224,7 +221,7 @@ class ActivityController extends Controller
             ->select('case_updates.id', 'case_updates.created_at', 'case_updates.type', 'cases.case_number', 'case_updates.case_id')
             ->selectRaw("0 AS source, COALESCE(users.name, 'System') AS actor");
 
-        if (! $user->hasRole('Administrator') && ! $user->canAuthenticateCases()) {
+        if (! $user->hasRole('Administrator') && ! $user->canAccess('manage_cases')) {
             $query->where(function (Builder $query) use ($user): void {
                 $query->whereNotIn('case_updates.type', ['document', 'document_export']);
                 foreach (CaseDocumentService::TYPES as $type => $label) {

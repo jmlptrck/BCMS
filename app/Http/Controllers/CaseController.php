@@ -8,12 +8,10 @@ use App\Models\CaseModel;
 use App\Models\CaseUpdate;
 use App\Models\Label;
 use App\Models\SystemSetting;
-use App\Models\User;
 use App\Services\CaseClosureReadinessService;
 use App\Services\CaseStatusService;
 use App\Services\CaseWorkflowNavigation;
 use App\Services\CfaEligibilityService;
-use App\Services\ComplaintApproval;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -22,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
@@ -32,8 +31,7 @@ class CaseController extends Controller
         Gate::authorize('viewAny', CaseModel::class);
         // The page opens on Active Cases. A direct search without a selected tab searches the full register,
         // while the page's own search form always carries the selected scope forward.
-        $captain = $request->user()->canAuthenticateCases();
-        $scope = $request->has('scope') ? $request->input('scope') : ($request->filled('search') ? 'all' : ($captain ? 'pending-review' : 'active'));
+        $scope = $request->has('scope') ? $request->input('scope') : ($request->filled('search') ? 'all' : 'active');
         $query = CaseModel::with(['complainant', 'category', 'respondents', 'resolution', 'labels', 'mediationSessions' => fn ($q) => $q->whereNotIn('status', ['Completed', 'Cancelled'])->orderBy('scheduled_at')])
             ->when($scope !== 'all', fn ($q) => $q->whereNull('deleted_at'));
 
@@ -56,8 +54,6 @@ class CaseController extends Controller
             $query->whereNull('archived_at')->where(fn ($q) => $q->whereNotNull('closed_at')->orWhere('status', 'Closed'));
         } elseif ($scope === 'archived') {
             $query->whereNotNull('archived_at');
-        } elseif ($scope === 'pending-review') {
-            $query->where('approval_status', CaseModel::PENDING_APPROVAL);
         } elseif ($scope === 'rejected') {
             $query->where('approval_status', CaseModel::REJECTED);
         }
@@ -82,13 +78,7 @@ class CaseController extends Controller
             $query->whereDate('complaint_date', '<=', $request->to_date);
         }
 
-        if ($captain) {
-            $query->withExists(['reviewViewers as viewed_by_captain' => fn ($viewers) => $viewers->where('users.id', $request->user()->id)])
-                ->orderByRaw('CASE WHEN approval_status = ? THEN 0 ELSE 1 END', [CaseModel::PENDING_APPROVAL])
-                ->orderBy('viewed_by_captain');
-        }
         $cases = $query->latest()->orderByDesc('id')->paginate(5)->withQueryString();
-        $categories = CaseCategory::orderBy('name')->get();
         $labels = Label::withCount('cases')->orderBy('name')->get();
         $counts = [
             'active' => CaseModel::whereNull('archived_at')->whereNull('closed_at')->where('status', '!=', 'Closed')
@@ -96,11 +86,10 @@ class CaseController extends Controller
             'resolved' => CaseModel::whereNull('archived_at')->where(fn ($q) => $q->whereNotNull('closed_at')->orWhere('status', 'Closed'))->count(),
             'archived' => CaseModel::whereNotNull('archived_at')->count(),
             'all' => CaseModel::count(),
-            'pending-review' => CaseModel::where('approval_status', CaseModel::PENDING_APPROVAL)->count(),
             'rejected' => CaseModel::where('approval_status', CaseModel::REJECTED)->count(),
         ];
 
-        return view('cases.index', compact('cases', 'categories', 'labels', 'counts', 'scope'));
+        return view('cases.index', compact('cases', 'labels', 'counts', 'scope'));
     }
 
     public function bulkLabels(Request $request)
@@ -240,32 +229,25 @@ class CaseController extends Controller
         return view('cases.create', compact('categories'));
     }
 
-    public function store(Request $request, ComplaintApproval $approval): RedirectResponse
+    public function store(Request $request): RedirectResponse
     {
         Gate::authorize('create', CaseModel::class);
         $registrar = $request->user();
         $validated = $request->validate([
-            'title' => ['required', 'string', 'max:255'],
             'complainant_name' => ['required', 'string', 'max:255', 'regex:/\S/u'],
             'respondent_name' => ['required', 'string', 'max:255', 'regex:/\S/u'],
             'complainant_contact' => ['nullable', 'string', 'max:50'],
             'respondent_contact' => ['nullable', 'string', 'max:50'],
-            'category_id' => ['required', 'exists:case_categories,id'],
-            'incident_date' => ['required', 'date'],
+            'category_id' => ['required', 'integer', Rule::exists('case_categories', 'id')->where('is_active', true)],
             'complaint_date' => ['required', 'date'],
-            'incident_location' => ['nullable', 'string', 'max:255'],
             'complaint_description' => ['required', 'string'],
             ...$this->partyRules(),
-            'supporting_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,doc,docx'],
         ]);
 
-        if ($request->hasFile('supporting_document')) {
-            $validated['supporting_document_path'] = $request->file('supporting_document')->store('cases');
-        }
+        $partyData = $validated;
+        $validated = $this->caseFields($validated);
 
-        $case = DB::transaction(function () use ($validated, $approval, $registrar): CaseModel {
-            $partyData = $validated;
-            $validated = $this->caseFields($validated);
+        $case = DB::transaction(function () use ($validated, $partyData, $registrar): CaseModel {
             $validated['case_number'] = CaseModel::generateCaseNumber();
             $validated['created_by'] = $registrar->id;
             $validated['status'] = 'Received';
@@ -273,7 +255,6 @@ class CaseController extends Controller
             $validated['received_at'] = Carbon::parse($validated['complaint_date'])->startOfDay();
 
             $case = new CaseModel($validated);
-            $case->approval_status = CaseModel::PENDING_APPROVAL;
             $case->save();
             $this->saveParties($case, $partyData);
             CaseUpdate::create([
@@ -282,16 +263,11 @@ class CaseController extends Controller
                 'type' => 'created',
                 'message' => 'Case registered and assigned reference number '.$case->case_number.'.',
             ]);
-            $approval->recordRegistration($case, $registrar);
 
             return $case;
-        });
+        }, attempts: 5);
 
-        if ($registrar->canAutoAcceptRegisteredCases()) {
-            return redirect()->route('cases.open', $case)->with('success', 'Complaint registered and accepted. You can now schedule mediation.');
-        }
-
-        return redirect()->route('cases.show', $case)->with('success', 'Case created successfully.');
+        return redirect()->route('cases.open', $case)->with('success', 'Complaint registered successfully.');
     }
 
     public function open(Request $request, CaseModel $case, CaseWorkflowNavigation $navigation): RedirectResponse
@@ -307,19 +283,14 @@ class CaseController extends Controller
         CaseStatusService $statusService,
         CfaEligibilityService $cfaEligibilityService,
         CaseClosureReadinessService $closureReadinessService,
-        ComplaintApproval $approval,
         CaseWorkflowNavigation $navigation,
     ) {
         Gate::authorize('view', $case);
         if (! $case->permitsCaseProcessing()) {
-            $approval->markViewed($case, Auth::user());
             $case->load(['category', 'creator', 'parties', 'approvalReviewer', 'referrals']);
-            $reviewReminder = $case->isAwaitingApproval() ? $approval->reviewReminder($case) : null;
-            $captainAvailable = ! $case->isAwaitingApproval() || User::where('role', 'Barangay Captain')->where('status', 'Active')->exists();
 
-            return view('cases.complaint-review', compact('case', 'reviewReminder', 'captainAvailable'));
+            return view('cases.complaint-review', compact('case'));
         }
-        $reviewableUpdateId = $case->updates()->where('requires_captain_review', true)->max('id');
         $case->refresh();
         $schema = Schema::connection($case->getConnectionName() ?: config('database.default'));
         $hasDocumentsTable = $schema->hasTable('case_documents');
@@ -331,7 +302,6 @@ class CaseController extends Controller
             'creator',
             'mediationSessions',
             'resolution',
-            'assessments.assessor',
             'parties.resident',
             'closer',
         ];
@@ -343,10 +313,6 @@ class CaseController extends Controller
             $case->setRelation('documents', collect());
         }
         $case->setRelation('updates', $case->updates()->with('user')->orderBy('created_at')->orderBy('id')->get());
-        $reviewableUpdate = $case->updates->firstWhere('id', '===', $reviewableUpdateId);
-        $authenticationDecision = $reviewableUpdate
-            ? $case->updates->firstWhere('reviewed_through_update_id', '===', $reviewableUpdate->id)
-            : null;
         $serviceAttempts = $hasSummonsServicesTable
             ? DB::table('summons_services')->where('case_id', $case->id)->orderByDesc('id')->get()
             : collect();
@@ -394,8 +360,6 @@ class CaseController extends Controller
 
         return view('cases.show', compact(
             'case',
-            'reviewableUpdate',
-            'authenticationDecision',
             'serviceAttempts',
             'cfaTemplateApproved',
             'canScheduleHearing',
@@ -422,7 +386,7 @@ class CaseController extends Controller
                 ->with('error', 'Closed cases are viewable but cannot be edited.');
         }
 
-        $categories = CaseCategory::where('is_active', true)->orderBy('name')->get();
+        $categories = CaseCategory::where('is_active', true)->orWhere('id', $case->category_id)->orderBy('name')->get();
 
         return view('cases.edit', compact('case', 'categories'));
     }
@@ -436,13 +400,13 @@ class CaseController extends Controller
         }
 
         $validated = $request->validate([
-            'title' => ['required', 'string', 'max:255'],
             'complainant_name' => ['required', 'string', 'max:255', 'regex:/\S/u'],
             'respondent_name' => ['required', 'string', 'max:255', 'regex:/\S/u'],
             'complainant_contact' => ['nullable', 'string', 'max:50'],
             'respondent_contact' => ['nullable', 'string', 'max:50'],
-            'category_id' => ['required', 'exists:case_categories,id'],
-            'incident_date' => ['required', 'date'],
+            'category_id' => ['required', 'integer', Rule::exists('case_categories', 'id')
+                ->where(fn ($query) => $query->where('is_active', true)->orWhere('id', $case->category_id))],
+            'incident_date' => ['nullable', 'date'],
             'complaint_date' => ['required', 'date'],
             'incident_location' => ['nullable', 'string', 'max:255'],
             'complaint_description' => ['required', 'string'],
@@ -450,35 +414,59 @@ class CaseController extends Controller
             'supporting_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,doc,docx'],
         ]);
 
-        if ($request->hasFile('supporting_document')) {
-            if ($case->supporting_document_path && Storage::exists($case->supporting_document_path)) {
-                Storage::delete($case->supporting_document_path);
+        $partyData = $validated;
+        $validated = $this->caseFields($validated);
+
+        unset($validated['supporting_document']);
+        $replacementPath = $request->file('supporting_document')?->store('cases');
+        if ($replacementPath === false) {
+            throw ValidationException::withMessages(['supporting_document' => 'The file could not be saved. Please try again.']);
+        }
+        try {
+            $previousPath = DB::transaction(function () use ($case, $validated, $partyData, $replacementPath): ?string {
+                $case = CaseModel::query()->lockForUpdate()->findOrFail($case->id);
+                if ($case->closed_at || $case->status === 'Closed') {
+                    throw ValidationException::withMessages([
+                        'case' => 'This case is already closed and can only be viewed.',
+                    ]);
+                }
+                $previousPath = $case->supporting_document_path;
+                if ($replacementPath) {
+                    $validated['supporting_document_path'] = $replacementPath;
+                }
+                $case->fill($validated);
+                if ($case->isDirty('complaint_date')) {
+                    $case->received_at = $case->complaint_date->copy()->setTimeFromTimeString($case->received_at?->format('H:i:s') ?? '00:00:00');
+                }
+                $changed = array_keys($case->getDirty());
+                $case->save();
+                $partyChanges = $this->saveParties($case, $partyData);
+                $fields = array_map(fn (string $field): string => match ($field) {
+                    'category_id' => 'complaint category',
+                    'supporting_document_path' => 'supporting document',
+                    default => str_replace('_', ' ', $field),
+                }, $changed);
+                $fields = array_merge($fields, $partyChanges);
+                CaseUpdate::create([
+                    'case_id' => $case->id,
+                    'user_id' => Auth::id(),
+                    'type' => 'case',
+                    'message' => $fields ? 'Case information updated: '.implode(', ', $fields).'.' : 'Case information reviewed without changes.',
+                ]);
+
+                return $previousPath;
+            });
+        } catch (\Throwable $exception) {
+            if ($replacementPath) {
+                Storage::delete($replacementPath);
             }
-            $validated['supporting_document_path'] = $request->file('supporting_document')->store('cases');
+            throw $exception;
+        }
+        if ($replacementPath && $previousPath) {
+            DB::afterCommit(fn () => Storage::delete($previousPath));
         }
 
-        DB::transaction(function () use ($case, $validated): void {
-            $case = CaseModel::query()->lockForUpdate()->findOrFail($case->id);
-            if ($case->closed_at || $case->status === 'Closed') {
-                throw ValidationException::withMessages([
-                    'case' => 'This case is already closed and can only be viewed.',
-                ]);
-            }
-            $partyData = $validated;
-            $validated = $this->caseFields($validated);
-            unset($validated['supporting_document']);
-            unset($validated['respondent_ids']);
-            $case->update($validated);
-            $this->saveParties($case, $partyData);
-            CaseUpdate::create([
-                'case_id' => $case->id,
-                'user_id' => Auth::id(),
-                'type' => 'case',
-                'message' => 'Case information updated.',
-            ]);
-        });
-
-        return redirect()->route($case->approval_status === CaseModel::ACCEPTED ? 'cases.open' : 'cases.show', $case)
+        return redirect()->route('cases.show', $case)
             ->with('success', 'Case updated successfully.');
     }
 
@@ -489,7 +477,7 @@ class CaseController extends Controller
 
     private function partyRules(): array
     {
-        $rules = ['requested_relief' => ['nullable', 'string', 'max:50000']];
+        $rules = ['requested_relief' => ['sometimes', 'nullable', 'string', 'max:50000']];
         foreach (['complainant', 'respondent'] as $role) {
             $rules[$role.'_address'] = ['nullable', 'string', 'max:2000'];
             $rules[$role.'_capacity'] = ['nullable', 'string', 'max:255'];
@@ -508,16 +496,19 @@ class CaseController extends Controller
     private function caseFields(array $data): array
     {
         foreach (['complainant', 'respondent'] as $role) {
-            $names = collect([$data[$role.'_name']])->merge(collect($data[$role.'s'] ?? [])->pluck('full_name'));
-            $data[$role.'_name'] = $names->implode(', ');
+            $names = [$data[$role.'_name'], ...array_column($data[$role.'s'] ?? [], 'full_name')];
+            $data[$role.'_name'] = implode(', ', array_map('trim', $names));
             unset($data[$role.'s'], $data[$role.'_address'], $data[$role.'_capacity']);
         }
+        $data['title'] = $data['complainant_name'].' vs. '.$data['respondent_name'];
 
         return $data;
     }
 
-    private function saveParties(CaseModel $case, array $data): void
+    /** @return list<string> */
+    private function saveParties(CaseModel $case, array $data): array
     {
+        $changes = [];
         foreach (['complainant', 'respondent'] as $role) {
             $existing = $case->parties()->where('role', $role)->where('active', true)->get();
             $primary = $existing->firstWhere('is_primary', true) ?? $existing->first();
@@ -528,6 +519,7 @@ class CaseController extends Controller
                 'capacity' => $data[$role.'_capacity'] ?? null,
             ], ...($data[$role.'s'] ?? [])];
             $kept = [];
+            $partyChanged = false;
             foreach ($rows as $index => $row) {
                 $party = filled($row['id'] ?? null) ? $existing->firstWhere('id', $row['id']) : null;
                 if (filled($row['id'] ?? null) && (! $party || in_array($party->id, $kept, true))) {
@@ -536,25 +528,22 @@ class CaseController extends Controller
                 unset($row['id']);
                 $values = [...$row, 'role' => $role, 'active' => true, 'is_primary' => $index === 0];
                 if ($party) {
-                    $party->update($values);
+                    $party->fill($values);
+                    $partyChanged = $party->isDirty() || $partyChanged;
+                    $party->save();
                 } else {
+                    $partyChanged = true;
                     $party = $case->parties()->create([...$values, 'added_by' => Auth::id()]);
                 }
                 $kept[] = $party->id;
             }
-            $case->parties()->where('role', $role)->whereNotIn('id', $kept)->update(['active' => false]);
-        }
-    }
-
-    public function updateStatus(Request $request, CaseModel $case)
-    {
-        if (! Auth::user()?->canAccess('manage_cases')) {
-            abort(403);
+            $removed = $case->parties()->where('role', $role)->where('active', true)->whereNotIn('id', $kept)->update(['active' => false]);
+            if ($partyChanged || $removed) {
+                $changes[] = $role.' information';
+            }
         }
 
-        return back()->withErrors([
-            'status' => 'Case statuses are updated by recording the corresponding assessment, hearing, outcome, referral, or closure activity.',
-        ]);
+        return $changes;
     }
 
     public function markUnresolved(Request $request, CaseModel $case, CaseStatusService $statusService)
@@ -615,7 +604,7 @@ class CaseController extends Controller
             return back()->withErrors(['status' => $exception->getMessage()]);
         }
 
-        return redirect()->route($case->approval_status === CaseModel::ACCEPTED ? 'cases.open' : 'cases.show', $case)
+        return redirect()->route($case->permitsCaseProcessing() ? 'cases.open' : 'cases.show', $case)
             ->with('success', 'Non-settlement outcome recorded. The case remains open.');
     }
 
@@ -632,7 +621,6 @@ class CaseController extends Controller
         $validated = $request->validate([
             'closure_reason' => ['required', 'string', 'max:5000'],
             'closure_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
-            'closure_remarks' => ['nullable', 'string', 'max:5000'],
         ]);
 
         $closureReview = $closureReadinessService->review($case);
@@ -652,23 +640,19 @@ class CaseController extends Controller
             }
 
             $previousStatus = $case->status;
-            $closureReason = $validated['closure_reason'];
-            if (filled($validated['closure_remarks'] ?? null)) {
-                $closureReason .= "\n\nAdditional remarks:\n".$validated['closure_remarks'];
-            }
             $closedAt = Carbon::createFromFormat('Y-m-d', $validated['closure_date'])->startOfDay();
             $case->update([
                 'status' => 'Closed',
                 'closed_at' => $closedAt,
                 'closed_by' => Auth::id(),
-                'closure_reason' => $closureReason,
+                'closure_reason' => $validated['closure_reason'],
             ]);
 
             CaseUpdate::create([
                 'case_id' => $case->id,
                 'user_id' => Auth::id(),
                 'type' => 'closure',
-                'message' => 'Case closed from '.$previousStatus.' on '.$validated['closure_date'].'. Reason: '.$validated['closure_reason'].(filled($validated['closure_remarks'] ?? null) ? ' Remarks: '.$validated['closure_remarks'] : ''),
+                'message' => 'Case closed from '.$previousStatus.' on '.$validated['closure_date'].'. Reason: '.$validated['closure_reason'],
             ]);
         });
 
@@ -698,7 +682,6 @@ class CaseController extends Controller
                 'in:Pending Assessment,Accepted for KP Proceedings,Not Within KP Jurisdiction,Wrong Venue,Referred to Appropriate Authority,Requires Further Review',
             ],
             'assessment_date' => ['required', 'date'],
-            'remarks' => ['nullable', 'string'],
             'referral_reason' => ['nullable', 'string'],
             'supporting_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,doc,docx', 'max:10240'],
         ]);
@@ -738,7 +721,7 @@ class CaseController extends Controller
             return back()->withErrors(['assessment_result' => $exception->getMessage()])->withInput();
         }
 
-        return redirect()->route($case->approval_status === CaseModel::ACCEPTED ? 'cases.open' : 'cases.show', $case)
+        return redirect()->route($case->permitsCaseProcessing() ? 'cases.open' : 'cases.show', $case)
             ->with('success', 'Assessment recorded successfully.');
     }
 }

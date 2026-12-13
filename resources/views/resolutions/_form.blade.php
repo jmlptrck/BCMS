@@ -95,12 +95,6 @@
         </div>
 
         <div>
-            <label class="mb-1 block text-sm font-medium text-slate-700" for="remarks">Remarks</label>
-            <textarea id="remarks" name="remarks" rows="3" @class(['w-full rounded-xl border px-3 py-2.5', 'border-red-500' => $errors->has('remarks'), 'border-slate-300' => ! $errors->has('remarks')])>{{ old('remarks', $isEditing ? $resolution->remarks : '') }}</textarea>
-            @error('remarks')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
-        </div>
-
-        <div>
             <label class="mb-1 block text-sm font-medium text-slate-700" for="signed-document">Signed document</label>
             @if($isEditing && $resolution->signed_document_path)
                 <p class="mb-2 text-sm text-slate-500">A document is already attached. Select a new file to replace it.</p>

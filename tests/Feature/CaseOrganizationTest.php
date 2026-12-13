@@ -51,6 +51,22 @@ class CaseOrganizationTest extends TestCase
         $this->assertDatabaseHas('case_labels', ['case_id' => $second->id, 'label_id' => $secondLabel->id]);
     }
 
+    public function test_bulk_case_label_controls_use_one_dropdown_for_both_actions(): void
+    {
+        $this->case('BRJ-LABEL-0001');
+        Label::create(['name' => 'Priority', 'color' => '#EF4444', 'created_by' => $this->user->id]);
+
+        $response = $this->get(route('cases.index'));
+
+        $response->assertOk()
+            ->assertSee('data-label-dropdown-summary', false)
+            ->assertSee('name="label_ids[]"', false)
+            ->assertSee('name="action" value="apply"', false)
+            ->assertSee('name="action" value="remove"', false);
+        $this->assertSame(1, substr_count($response->getContent(), 'data-label-dropdown-summary'));
+        $this->assertSame(0, substr_count($response->getContent(), 'name="label_ids[]" multiple'));
+    }
+
     public function test_case_pagination_keeps_filters_and_limits_each_page_to_five_records(): void
     {
         $label = Label::create(['name' => 'Priority', 'color' => '#EF4444', 'created_by' => $this->user->id]);

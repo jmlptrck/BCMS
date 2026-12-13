@@ -53,6 +53,7 @@ class DatabaseBackupServiceTest extends TestCase
         $this->assertTrue($backup['encrypted']);
         $this->assertTrue($backup['verified']);
         $this->assertSame('ok', $backup['integrity']);
+        $this->assertSame(hash_file('sha256', $backup['path']), $backup['sha256']);
         $this->assertStringEndsWith('.bjmsbak', $backup['filename']);
         $this->assertNotSame("SQLite format 3\0", file_get_contents($backup['path'], false, null, 0, 16));
         $this->assertFileExists($this->directory.DIRECTORY_SEPARATOR.'maintenance-backup-key.dpapi');
@@ -68,6 +69,30 @@ class DatabaseBackupServiceTest extends TestCase
 
         $this->expectException(\RuntimeException::class);
         $service->verify($backup['path']);
+    }
+
+    public function test_backup_verification_rejects_a_changed_recorded_checksum(): void
+    {
+        $service = app(DatabaseBackupService::class);
+        $backup = $service->create();
+
+        $this->expectException(\RuntimeException::class);
+        $service->verify($backup['path'], str_repeat('0', 64));
+    }
+
+    public function test_backups_created_in_the_same_second_never_overwrite_each_other(): void
+    {
+        Carbon::setTestNow('2026-12-13 12:00:00');
+        $service = app(DatabaseBackupService::class);
+
+        $firstBackup = $service->create();
+        $secondBackup = $service->create();
+
+        $this->assertNotSame($firstBackup['filename'], $secondBackup['filename']);
+        $this->assertFileExists($firstBackup['path']);
+        $this->assertFileExists($secondBackup['path']);
+        $this->assertSame('ok', $service->verify($firstBackup['path'])['integrity']);
+        $this->assertSame('ok', $service->verify($secondBackup['path'])['integrity']);
     }
 
     public function test_restore_uses_verified_backup_and_preserves_pre_restore_database(): void

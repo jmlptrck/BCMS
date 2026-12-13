@@ -4,15 +4,6 @@
 <div class="space-y-4">
     @include('layouts.module-header', [
         'title' => 'Hearing calendar',
-        'actionLabel' => 'Schedule hearing',
-        'actionUrl' => $canManageHearings ? route('hearings.create', array_filter([
-            'return_to_calendar' => 1,
-            'calendar_year' => request()->integer('calendar_year') ?: null,
-            'calendar_month' => request()->integer('calendar_month') ?: null,
-            'calendar_date' => request('calendar_date'),
-            'calendar_search' => request('calendar_search'),
-            'calendar_filter' => request('calendar_filter'),
-        ])) : null,
     ])
 
     <div class="flex flex-wrap gap-3 text-xs" aria-label="Case status color legend">
@@ -30,7 +21,7 @@
                 <label class="sr-only" for="hearing-sidebar-search">Search hearings</label>
                 <input id="hearing-sidebar-search" type="search" placeholder="Search case, party, or category" class="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
                 <div class="mt-2 flex flex-wrap gap-1" role="group" aria-label="Hearing filters">
-                    @foreach(['all' => 'All Hearings', 'upcoming' => 'Upcoming', 'pending' => 'Pending', 'overdue' => 'Overdue', 'resolved' => 'Resolved', 'unresolved' => 'Unresolved'] as $filter => $label)
+                    @foreach(['all' => 'All Hearings', 'upcoming' => 'Upcoming', 'pending' => 'Pending', 'overdue' => 'KP deadline passed', 'resolved' => 'Resolved', 'unresolved' => 'Unresolved'] as $filter => $label)
                         <button type="button" data-hearing-filter="{{ $filter }}" class="rounded-full border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-[#800000] hover:text-[#800000]">{{ $label }}</button>
                     @endforeach
                 </div>
@@ -94,13 +85,20 @@
 </div>
 
 @php
-    $calendarHearings = $hearings->map(function ($hearing) use ($statusService) {
+    $calendarHearings = $hearings->map(function ($hearing) use ($statusService, $procedureTimelines) {
         $case = $hearing->case;
         $resolution = $case?->resolution;
         $nonSettlement = $case?->outcomes->sortByDesc('outcome_date')->first();
         $outcome = $case?->recordedOutcomeLabel();
+        $procedure = $case ? ($procedureTimelines[$case->id] ?? null) : null;
+        $procedureName = $hearing->hearing_type === 'Conciliation'
+            || in_array($case?->status, ['Pending Conciliation', 'Under Conciliation'], true)
+            ? 'conciliation'
+            : 'mediation';
+        $procedurePeriod = $procedure[$procedureName] ?? null;
         return [
             'id' => $hearing->id,
+            'case_id' => $hearing->case_id,
             'title' => $hearing->title,
             'case_title' => $case?->title,
             'case_number' => $case?->case_number,
@@ -121,10 +119,13 @@
             'date' => $hearing->scheduled_at?->format('Y-m-d'),
             'time' => $hearing->scheduled_at?->format('h:i A'),
             'hearing_type' => $hearing->hearing_type,
+            'procedure_period' => ucfirst($procedureName),
+            'procedure_start_date' => ($procedurePeriod['start_date'] ?? null)?->format('Y-m-d'),
+            'procedure_initial_deadline_date' => ($procedureName === 'conciliation' ? ($procedurePeriod['opens_at'] ?? null) : ($procedurePeriod['deadline_date'] ?? null))?->format('Y-m-d'),
+            'procedure_deadline_date' => ($procedurePeriod['deadline_date'] ?? null)?->format('Y-m-d'),
             'status' => $hearing->status,
             'status_label' => $hearing->displayStatus(),
             'remarks' => $hearing->notes,
-            'venue' => $hearing->location,
             'guidance' => $case && $statusService->isClosed($case)
                 ? 'Review the case history. This closed case is read only.'
                 : (config('barangay.hearing_guidance')[$hearing->status] ?? 'Review the hearing record and determine the appropriate next action.'),

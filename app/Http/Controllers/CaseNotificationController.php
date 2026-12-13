@@ -6,7 +6,6 @@ use App\Models\CaseModel;
 use App\Models\CaseUpdate;
 use App\Models\User;
 use App\Services\CaseWorkflowNavigation;
-use App\Services\ComplaintApproval;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -17,18 +16,16 @@ use Illuminate\View\View;
 
 class CaseNotificationController extends Controller
 {
-    public function index(Request $request, ComplaintApproval $approval): View
+    public function index(Request $request): View
     {
-        $approval->syncPendingNotifications($request->user());
         $notifications = $this->entries($request->user())->paginate(12);
 
         return view('cases.notifications', compact('notifications'));
     }
 
-    public function feed(Request $request, ComplaintApproval $approval): JsonResponse
+    public function feed(Request $request): JsonResponse
     {
         $user = $request->user();
-        $approval->syncPendingNotifications($user);
 
         return response()->json([
             'unread' => $this->entries($user)->whereNull('case_notifications.read_at')->count(),
@@ -45,9 +42,8 @@ class CaseNotificationController extends Controller
         return back();
     }
 
-    public function readAll(Request $request, ComplaintApproval $approval): RedirectResponse
+    public function readAll(Request $request): RedirectResponse
     {
-        $approval->syncPendingNotifications($request->user());
         $this->owned($request->user())->whereNull('read_at')->update(['read_at' => now()]);
 
         return back();
@@ -61,7 +57,7 @@ class CaseNotificationController extends Controller
         Gate::authorize('view', $case);
         $this->markRead($request->user(), $notification);
 
-        if ($entry->event === ComplaintApproval::REGISTERED) {
+        if ($entry->event === 'registered') {
             return redirect()->route('cases.show', $case);
         }
 

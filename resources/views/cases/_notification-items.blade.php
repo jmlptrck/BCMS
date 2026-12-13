@@ -4,7 +4,7 @@
             [$title, $description] = match ($notification->event) {
                 \App\Models\CaseUpdate::COMPLAINT_ACCEPTED => ['Complaint accepted', 'Open the case to continue KP processing.'],
                 \App\Models\CaseUpdate::COMPLAINT_REJECTED => ['Complaint rejected', 'Open the case to see the reason and recommended action.'],
-                default => ['New complaint registered', $notification->approval_status === \App\Models\CaseModel::PENDING_APPROVAL ? 'Awaiting Captain review.' : 'A review decision has been recorded.'],
+                default => ['New complaint registered', 'A complaint was registered.'],
             };
         @endphp
         <li class="flex items-start justify-between gap-2 px-3 py-2.5 {{ $notification->read_at ? 'bg-white' : 'bg-amber-50' }}">

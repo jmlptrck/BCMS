@@ -69,9 +69,9 @@ class CaseStatusService
     public function assertOpen(CaseModel $case): void
     {
         if (! $case->permitsCaseProcessing()) {
-            throw ValidationException::withMessages(['case' => $case->isRejected()
-                ? 'Rejected complaints cannot proceed through KP processing.'
-                : CaseModel::AWAITING_APPROVAL_MESSAGE]);
+            throw ValidationException::withMessages([
+                'case' => 'Rejected complaints cannot proceed through KP processing.',
+            ]);
         }
         if ($this->isClosed($case)) {
             throw ValidationException::withMessages([

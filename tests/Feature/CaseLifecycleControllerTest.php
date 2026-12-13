@@ -44,7 +44,7 @@ class CaseLifecycleControllerTest extends TestCase
             'outcome_date' => '2026-11-20',
         ]);
 
-        $response->assertRedirect(route('cases.show', $case))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Non-settlement outcome recorded. The case remains open.');
         $this->assertDatabaseHas('cases', [
             'id' => $case->id,
@@ -119,34 +119,26 @@ class CaseLifecycleControllerTest extends TestCase
         $this->assertDatabaseCount('case_outcomes', 0);
     }
 
-    public function test_status_endpoint_cannot_bypass_unresolved_outcome_details(): void
+    public function test_legacy_status_endpoint_is_removed(): void
     {
         $user = $this->administrator();
         $case = $this->createCase();
 
-        $response = $this->actingAs($user)
-            ->from(route('cases.show', $case))
-            ->post(route('cases.status', $case), ['status' => 'Unresolved']);
+        $response = $this->actingAs($user)->post('/cases/'.$case->id.'/status', ['status' => 'Unresolved']);
 
-        $response->assertRedirect(route('cases.show', $case))
-            ->assertSessionHasErrors('status');
+        $response->assertNotFound();
         $this->assertDatabaseHas('cases', ['id' => $case->id, 'status' => 'Under Mediation']);
         $this->assertDatabaseCount('case_outcomes', 0);
     }
 
-    public function test_status_endpoint_cannot_bypass_recording_mediation_activity(): void
+    public function test_legacy_status_endpoint_cannot_change_a_case_directly(): void
     {
         $user = $this->administrator();
         $case = $this->createCase('Scheduled');
 
-        $response = $this->actingAs($user)
-            ->from(route('cases.show', $case))
-            ->post(route('cases.status', $case), ['status' => 'Under Mediation']);
+        $response = $this->actingAs($user)->post('/cases/'.$case->id.'/status', ['status' => 'Under Mediation']);
 
-        $response->assertRedirect(route('cases.show', $case))
-            ->assertSessionHasErrors([
-                'status' => 'Case statuses are updated by recording the corresponding assessment, hearing, outcome, referral, or closure activity.',
-            ]);
+        $response->assertNotFound();
         $this->assertDatabaseHas('cases', ['id' => $case->id, 'status' => 'Scheduled']);
         $this->assertDatabaseCount('case_updates', 0);
     }
@@ -160,11 +152,10 @@ class CaseLifecycleControllerTest extends TestCase
             'receiving_office' => 'Receiving Office',
             'referral_date' => '2026-11-21',
             'reference_number' => 'REF-100',
-            'remarks' => 'Referral remarks.',
         ]);
 
         $referral = CaseReferral::query()->sole();
-        $response->assertRedirect(route('cases.show', $case))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Referral recorded as pending.');
         $this->assertDatabaseHas('case_referrals', [
             'id' => $referral->id,
@@ -178,7 +169,6 @@ class CaseLifecycleControllerTest extends TestCase
             'receiving_office' => 'Receiving Office',
             'referral_date' => '2026-11-21',
             'reference_number' => 'REF-100',
-            'remarks' => 'Referral remarks.',
         ])->assertSessionHas('info', 'This referral is already recorded; no duplicate was created.');
         $this->assertDatabaseCount('case_referrals', 1);
         $this->assertDatabaseCount('case_updates', 1);
@@ -187,7 +177,7 @@ class CaseLifecycleControllerTest extends TestCase
             ->from(route('cases.show', $case))
             ->post(route('cases.referrals.complete', [$case, $referral]));
 
-        $response->assertRedirect(route('cases.show', $case))
+        $response->assertRedirect(route('cases.open', $case))
             ->assertSessionHas('success', 'Referral marked completed.');
         $this->assertDatabaseHas('case_referrals', [
             'id' => $referral->id,
@@ -237,14 +227,13 @@ class CaseLifecycleControllerTest extends TestCase
         ]);
 
         $response->assertSessionHasErrors([
-            'eligibility_verified' => 'The case record does not show final conciliation proceedings. Continue the applicable conciliation process before reviewing CFA eligibility.',
+            'eligibility_verified' => 'The case record does not show final conciliation proceedings for this CFA form.',
         ]);
         $this->assertDatabaseCount('case_certificates', 0);
 
         $case->mediationSessions()->create([
             'title' => 'Final conciliation',
             'scheduled_at' => '2026-11-20 10:00:00',
-            'location' => 'Barangay hall',
             'status' => 'Under Conciliation',
         ]);
         $response = $this->actingAs($user)->from(route('cases.show', $case))
@@ -256,14 +245,14 @@ class CaseLifecycleControllerTest extends TestCase
 
         $this->actingAs($user)->post(route('cases.certificates.review', $case), [
             'eligibility_verified' => '1',
-        ])->assertRedirect(route('cases.show', $case));
+        ])->assertRedirect(route('cases.certificates.show', [$case, $case->certificates()->sole()]));
 
         $this->actingAs($user)->get(route('cases.show', $case))
             ->assertOk()
-            ->assertViewHas('nextAction', ['label' => 'Prepare CFA draft', 'url' => '#tab-referral']);
+            ->assertViewHas('nextAction', ['label' => 'Prepare CFA for printing', 'url' => route('cases.certificates.show', [$case, $case->certificates()->sole()])]);
     }
 
-    public function test_cfa_review_and_draft_preparation_are_separate_and_use_a_marked_fallback_template(): void
+    public function test_cfa_review_and_draft_preparation_are_separate_and_use_the_kp_form_twenty_a_template(): void
     {
         $user = $this->authorizedCertificateUser();
         $case = $this->createCaseWithOutcome();
@@ -273,7 +262,7 @@ class CaseLifecycleControllerTest extends TestCase
         ]);
 
         $certificate = $case->certificates()->sole();
-        $response->assertRedirect(route('cases.show', $case))
+        $response->assertRedirect(route('cases.certificates.show', [$case, $certificate]))
             ->assertSessionHas('success', 'CFA eligibility review recorded. This does not itself establish legal eligibility.');
         $this->assertDatabaseHas('case_certificates', [
             'id' => $certificate->id,
@@ -286,7 +275,7 @@ class CaseLifecycleControllerTest extends TestCase
 
         $this->actingAs($user)->post(route('cases.certificates.review', $case), [
             'eligibility_verified' => '1',
-        ])->assertRedirect(route('cases.show', $case));
+        ])->assertRedirect(route('cases.certificates.show', [$case, $certificate]));
         $this->assertDatabaseCount('case_certificates', 1);
         $this->assertDatabaseCount('case_updates', 1);
 
@@ -295,17 +284,17 @@ class CaseLifecycleControllerTest extends TestCase
             ->assertSessionHas('success', 'CFA draft prepared for review. It has not been approved or issued.');
         $certificate->refresh();
         $this->assertSame('Draft', $certificate->status);
-        $this->assertStringContainsString('DRAFT TEMPLATE — REQUIRES REVIEW AND APPROVAL', $certificate->rendered_text);
+        $this->assertStringContainsString('KP Form No. 20-A', $certificate->rendered_text);
         $this->assertStringContainsString($case->case_number, $certificate->rendered_text);
-        $this->assertStringContainsString('The parties did not reach an agreement.', $certificate->rendered_text);
+        $this->assertStringContainsString('The Pangkat ng Tagapagkasundo was constituted but the personal confrontation before the Pangkat likewise did not result into a settlement;', $certificate->rendered_text);
 
         $this->actingAs($user)->get(route('cases.certificates.show', [$case, $certificate]))
             ->assertOk()
-            ->assertSee('Save as PDF')
+            ->assertSee('Save CFA as PDF')
             ->assertSee('DRAFT')
-            ->assertSee('not been explicitly confirmed as barangay-approved')
+            ->assertSee('not been confirmed by an authorized certificate manager')
             ->assertSee($case->case_number)
-            ->assertSee('The parties did not reach an agreement.');
+            ->assertSee('the personal confrontation before the Pangkat likewise did not result into a settlement');
 
         $this->actingAs($user)->from(route('cases.certificates.show', [$case, $certificate]))
             ->post(route('cases.certificates.approve', [$case, $certificate]))
@@ -319,16 +308,132 @@ class CaseLifecycleControllerTest extends TestCase
         ]);
     }
 
+    public function test_existing_cfa_draft_can_be_refreshed_from_the_current_form_template(): void
+    {
+        $user = $this->authorizedCertificateUser();
+        $case = $this->createCaseWithOutcome();
+
+        $this->actingAs($user)->post(route('cases.certificates.review', $case), [
+            'eligibility_verified' => '1',
+        ])->assertRedirect();
+        $certificate = $case->certificates()->sole();
+        $this->actingAs($user)->post(route('cases.certificates.store', $case))->assertRedirect();
+        $certificate->update(['rendered_text' => 'Manual draft edit that should be replaced.']);
+
+        SystemSetting::query()->updateOrCreate(
+            ['key' => 'cfa_template_unsuccessful_conciliation'],
+            ['group' => 'system', 'value' => 'Updated official wording for {{case_number}}.'],
+        );
+
+        $this->actingAs($user)->post(route('cases.certificates.store', $case), [
+            'refresh_draft' => '1',
+        ])->assertRedirect(route('cases.certificates.show', [$case, $certificate]))
+            ->assertSessionHas('success', 'CFA draft refreshed from the current form template. Review it before approval or printing.');
+
+        $this->assertSame('Updated official wording for '.$case->case_number.'.', $certificate->fresh()->rendered_text);
+        $this->assertDatabaseHas('case_updates', [
+            'case_id' => $case->id,
+            'type' => 'certificate',
+            'message' => 'CFA draft refreshed from the current form template and case information. The draft is not approved or issued.',
+        ]);
+    }
+
+    public function test_cfa_repudiation_form_requires_a_recorded_settlement_and_saves_the_supporting_facts(): void
+    {
+        $user = $this->authorizedCertificateUser();
+        $case = $this->createCase();
+        $facts = 'Settlement dated December 1, 2026 was repudiated by the respondent on December 4, 2026.';
+
+        $this->actingAs($user)->from(route('cases.show', $case))
+            ->post(route('cases.certificates.review', $case), [
+                'eligibility_verified' => '1',
+                'certificate_type' => 'repudiated_settlement',
+                'basis_details' => $facts,
+            ])
+            ->assertRedirect(route('cases.show', $case))
+            ->assertSessionHasErrors('eligibility_verified');
+        $this->assertDatabaseCount('case_certificates', 0);
+
+        $case->resolution()->create([
+            'settlement_agreement' => 'The parties agreed to resolve the dispute.',
+            'final_resolution' => 'The parties reached an amicable settlement.',
+            'successful_settlement' => true,
+            'settlement_date' => '2026-12-01',
+            'recorded_by' => $user->id,
+        ]);
+
+        $this->actingAs($user)->post(route('cases.certificates.review', $case), [
+            'eligibility_verified' => '1',
+            'certificate_type' => 'repudiated_settlement',
+            'basis_details' => $facts,
+        ])->assertRedirect();
+
+        $certificate = $case->certificates()->sole();
+        $this->assertSame('repudiated_settlement', json_decode($certificate->template_snapshot, true)['certificate_type']);
+        $this->actingAs($user)->post(route('cases.certificates.store', $case))
+            ->assertRedirect(route('cases.certificates.show', [$case, $certificate]));
+
+        $certificate->refresh();
+        $this->assertSame('KP Form 20', json_decode($certificate->template_snapshot, true)['form_number']);
+        $this->assertSame($facts, json_decode($certificate->template_snapshot, true)['basis_details']);
+        $this->assertStringContainsString('A settlement was reached.', $certificate->rendered_text);
+        $this->assertStringContainsString('The settlement has been repudiated in a statement sworn to before the Punong Barangay', $certificate->rendered_text);
+    }
+
+    public function test_cfa_nonappearance_form_requires_recorded_conciliation_no_show_and_supporting_facts(): void
+    {
+        $user = $this->authorizedCertificateUser();
+        $case = $this->createCase();
+        $facts = 'Respondent was served notice for the December 7 hearing and did not appear.';
+
+        $this->actingAs($user)->from(route('cases.show', $case))
+            ->post(route('cases.certificates.review', $case), [
+                'eligibility_verified' => '1',
+                'certificate_type' => 'respondent_nonappearance',
+                'basis_details' => $facts,
+            ])
+            ->assertRedirect(route('cases.show', $case))
+            ->assertSessionHasErrors('eligibility_verified');
+
+        $case->mediationSessions()->create([
+            'hearing_type' => 'Conciliation',
+            'title' => 'Conciliation hearing',
+            'scheduled_at' => '2026-12-07 10:00:00',
+            'status' => 'No-show',
+        ]);
+
+        $this->actingAs($user)->post(route('cases.certificates.review', $case), [
+            'eligibility_verified' => '1',
+            'certificate_type' => 'respondent_nonappearance',
+        ])->assertSessionHasErrors('basis_details');
+        $this->assertDatabaseCount('case_certificates', 0);
+
+        $this->actingAs($user)->post(route('cases.certificates.review', $case), [
+            'eligibility_verified' => '1',
+            'certificate_type' => 'respondent_nonappearance',
+            'basis_details' => $facts,
+        ])->assertRedirect();
+
+        $certificate = $case->certificates()->sole();
+        $this->actingAs($user)->post(route('cases.certificates.store', $case))
+            ->assertRedirect(route('cases.certificates.show', [$case, $certificate]));
+        $certificate->refresh();
+        $this->assertSame('KP Form 20-B', json_decode($certificate->template_snapshot, true)['form_number']);
+        $snapshot = json_decode($certificate->template_snapshot, true);
+        $this->assertSame($facts, $snapshot['basis_details']);
+        $this->assertStringContainsString('willfully failed or refused to appear without justifiable reason', $certificate->rendered_text);
+    }
+
     public function test_approved_template_allows_authorized_approval_and_issuance_without_duplicate_history(): void
     {
         $user = $this->authorizedCertificateUser();
         $case = $this->createCaseWithOutcome();
         SystemSetting::create([
             'group' => 'system',
-            'key' => 'cfa_template',
+            'key' => 'cfa_template_unsuccessful_conciliation',
             'value' => 'Approved wording {{case_number}} {{authorized_signatories}}',
         ]);
-        SystemSetting::create(['group' => 'system', 'key' => 'cfa_template_approved', 'value' => '1']);
+        SystemSetting::create(['group' => 'system', 'key' => 'cfa_forms_approved', 'value' => '1']);
         SystemSetting::create(['group' => 'system', 'key' => 'cfa_paper_size', 'value' => 'Legal']);
         SystemSetting::create(['group' => 'system', 'key' => 'cfa_authorized_signatories', 'value' => 'Configured signatory details']);
 
@@ -444,13 +549,12 @@ class CaseLifecycleControllerTest extends TestCase
         $this->actingAs($user)->post(route('cases.close', $case), [
             'closure_reason' => 'The case is complete.',
             'closure_date' => now()->format('Y-m-d'),
-            'closure_remarks' => 'Final records reviewed.',
         ])->assertRedirect(route('cases.show', $case));
 
         $this->assertDatabaseHas('cases', [
             'id' => $case->id,
             'status' => 'Closed',
-            'closure_reason' => "The case is complete.\n\nAdditional remarks:\nFinal records reviewed.",
+            'closure_reason' => 'The case is complete.',
             'closed_by' => $user->id,
         ]);
         $this->assertDatabaseHas('cases', ['id' => $case->id, 'case_outcome' => 'Unresolved']);
@@ -566,7 +670,6 @@ class CaseLifecycleControllerTest extends TestCase
         return $case->mediationSessions()->create([
             'title' => 'Final conciliation hearing',
             'scheduled_at' => '2026-11-20 10:00:00',
-            'location' => 'Barangay hall',
             'status' => 'Under Conciliation',
         ]);
     }

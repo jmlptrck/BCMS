@@ -77,7 +77,6 @@ class ResolutionController extends Controller
             'successful_settlement' => ['required', 'boolean'],
             'referral_details' => ['exclude_unless:successful_settlement,0', 'nullable', 'string'],
             'unresolved_reason' => ['exclude_unless:successful_settlement,0', 'required', 'string', 'max:5000'],
-            'remarks' => ['nullable', 'string'],
             'signed_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,doc,docx'],
         ], [
             'case_id.unique' => 'This case already has a resolution. Edit its existing resolution instead.',
@@ -201,7 +200,7 @@ class ResolutionController extends Controller
             return back()->withErrors(['case_id' => $exception->getMessage()])->withInput();
         }
 
-        return ($case->approval_status === CaseModel::ACCEPTED
+        return ($case->permitsCaseProcessing()
             ? redirect()->route('cases.open', $case) : redirect()->route('resolutions.index'))
             ->with('success', 'Resolution recorded successfully.');
     }
@@ -243,7 +242,6 @@ class ResolutionController extends Controller
             'successful_settlement' => ['required', 'boolean'],
             'referral_details' => ['exclude_unless:successful_settlement,0', 'nullable', 'string'],
             'unresolved_reason' => ['exclude_unless:successful_settlement,0', 'required', 'string', 'max:5000'],
-            'remarks' => ['nullable', 'string'],
             'signed_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,doc,docx'],
         ], [
             'final_resolution.required' => 'Enter the final resolution before saving.',
@@ -383,7 +381,7 @@ class ResolutionController extends Controller
             Storage::delete($previousDocumentPath);
         }
 
-        return ($case->approval_status === CaseModel::ACCEPTED
+        return ($case->permitsCaseProcessing()
             ? redirect()->route('cases.open', $case) : redirect()->route('resolutions.show', $resolution))
             ->with('success', $updated ? 'Resolution updated successfully.' : 'No resolution changes were needed.');
     }

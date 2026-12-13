@@ -38,7 +38,7 @@ class EnsureCaseIsOpen
             }
         }
 
-        if ($case instanceof CaseModel && ! in_array($routeName, ['cases.show', 'cases.open', 'cases.authentication.complaint'], true)) {
+        if ($case instanceof CaseModel && ! in_array($routeName, ['cases.show', 'cases.open'], true)) {
             if ($case->isRejected() && in_array($routeName, ['cases.referrals.store', 'cases.referrals.complete'], true)) {
                 Gate::authorize('referRejectedComplaint', $case);
             } else {
@@ -48,7 +48,6 @@ class EnsureCaseIsOpen
 
         if (in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true) || in_array($routeName, [
             'cases.archive', 'cases.restore', 'cases.close',
-            'cases.authentication.store', 'cases.authentication.complaint', 'cases.authentication.correction',
             'cases.documents.store', 'cases.documents.export', 'cases.certificates.print', 'cases.certificates.pdf',
             'hearings.store', 'resolutions.store',
         ], true)) {

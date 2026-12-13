@@ -1,6 +1,6 @@
 {
     "name": "barangay-complaint-tracking-dev",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "description": "An awesome app built with NativePHP",
     "main": "./out/main/index.js",
     "author": null,

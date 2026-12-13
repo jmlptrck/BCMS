@@ -45,22 +45,6 @@ class User extends Authenticatable
         return $this->status === 'Active' && $this->can_manage_certificates;
     }
 
-    public function canAuthenticateCases(): bool
-    {
-        return $this->status === 'Active' && $this->hasRole('Barangay Captain');
-    }
-
-    public function canAutoAcceptRegisteredCases(): bool
-    {
-        return $this->status === 'Active'
-            && ($this->hasRole('Administrator') || $this->canAuthenticateCases());
-    }
-
-    public function canViewCaseAuthenticationQueue(): bool
-    {
-        return $this->canAuthenticateCases() || $this->canAccess('manage_cases');
-    }
-
     /** @return list<string> */
     public function assignableRoles(): array
     {
@@ -68,13 +52,17 @@ class User extends Authenticatable
 
         return $this->hasRole('Administrator')
             ? $roles
-            : array_values(array_diff($roles, ['Administrator', 'Barangay Captain']));
+            : array_values(array_diff($roles, ['Administrator']));
     }
 
     public function canViewActivities(): bool
     {
-        return $this->status === 'Active'
-            && ($this->canAccess('view_cases') || $this->canAccess('manage_cases'));
+        return $this->isActiveAdministrator();
+    }
+
+    public function isActiveAdministrator(): bool
+    {
+        return $this->status === 'Active' && $this->hasRole('Administrator');
     }
 
     public function casesCreated()

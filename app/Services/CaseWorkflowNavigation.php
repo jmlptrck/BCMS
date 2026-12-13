@@ -19,7 +19,7 @@ class CaseWorkflowNavigation
         if ($case->isRejected()) {
             return ['label' => 'Rejection details', 'url' => $overview];
         }
-        if ($case->isAwaitingApproval() || $this->status->isClosed($case) || $case->archived_at) {
+        if ($this->status->isClosed($case) || $case->archived_at) {
             return ['label' => 'Case overview', 'url' => $overview];
         }
 
@@ -41,7 +41,7 @@ class CaseWorkflowNavigation
         }
         if ($this->cfa->review($case)['eligible_for_review']) {
             if ($user->canManageCertificates()) {
-                if ($certificate?->status === 'Eligibility Reviewed' && $case->approval_status === CaseModel::ACCEPTED) {
+                if ($certificate?->status === 'Eligibility Reviewed' && $case->permitsCaseProcessing()) {
                     return ['label' => 'Prepare CFA for printing', 'url' => route('cases.certificates.show', [$case, $certificate])];
                 }
 
@@ -96,15 +96,39 @@ class CaseWorkflowNavigation
     private function hearingDocuments(CaseModel $case, MediationSession $hearing, User $user): array
     {
         $documents = $case->documents->where('hearing_id', $hearing->id)->sortByDesc('revision');
+        if ($hearing->hearing_type === 'Conciliation') {
+            $conciliationNotice = $documents->where('type', 'conciliation_notice')->first();
+            $currentNotice = $conciliationNotice
+                && ($conciliationNotice->snapshot['hearing_at'] ?? null) === $hearing->scheduled_at?->toDateTimeString();
+
+            if (! $currentNotice) {
+                return $this->withOngoingOption($this->documents($case, 'conciliation_notice', 'Prepare conciliation hearing notice', [
+                    'hearing_id' => $hearing->id,
+                ]), $case, $hearing, $user);
+            }
+            if ($conciliationNotice->status === 'Prepared') {
+                return $this->withOngoingOption([
+                    'label' => 'Preview and print conciliation notice',
+                    'url' => route('cases.documents.show', [$case, $conciliationNotice]),
+                ], $case, $hearing, $user);
+            }
+            if ($conciliationNotice->status === 'Issued') {
+                return [
+                    'label' => 'Record conciliation notice delivery',
+                    'url' => route('cases.documents.show', [$case, $conciliationNotice]).'#record-document-event',
+                ];
+            }
+
+            return ['label' => 'Conciliation proceedings', 'url' => route('hearings.show', $hearing).'#proceedings'];
+        }
+
         $respondents = $case->parties->where('role', 'respondent')->where('active', true);
         $schedule = $hearing->scheduled_at?->toDateTimeString();
         $notice = $documents->where('type', 'notice')->first();
         $summonses = $documents->where('type', 'summons')->whereIn('party_id', $respondents->modelKeys())
             ->unique('party_id')->keyBy('party_id');
-        $currentNotice = $notice && ($notice->snapshot['hearing_at'] ?? null) === $schedule
-            && ($notice->snapshot['hearing_location'] ?? null) === $hearing->location;
-        $currentSummonses = $summonses->filter(fn ($summons): bool => ($summons->snapshot['hearing_at'] ?? null) === $schedule
-            && ($summons->snapshot['hearing_location'] ?? null) === $hearing->location);
+        $currentNotice = $notice && ($notice->snapshot['hearing_at'] ?? null) === $schedule;
+        $currentSummonses = $summonses->filter(fn ($summons): bool => ($summons->snapshot['hearing_at'] ?? null) === $schedule);
 
         $respondentNeedingSummons = $respondents->first(fn ($party): bool => ! $currentSummonses->has($party->id));
         if ($respondentNeedingSummons) {

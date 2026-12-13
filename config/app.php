@@ -41,7 +41,9 @@ return [
     |
     */
 
-    'debug' => (bool) env('APP_DEBUG', false) && ! (bool) env('NATIVEPHP_RUNNING', false),
+    'debug' => (bool) env('APP_DEBUG', false)
+        && env('APP_ENV', 'production') !== 'production'
+        && ! (bool) env('NATIVEPHP_RUNNING', false),
 
     /*
     |--------------------------------------------------------------------------

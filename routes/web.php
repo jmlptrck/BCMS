@@ -3,7 +3,6 @@
 use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\AnnualCasePresentationController;
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\CaseAuthenticationController;
 use App\Http\Controllers\CaseCategoryController;
 use App\Http\Controllers\CaseCertificateController;
 use App\Http\Controllers\CaseController;
@@ -23,7 +22,7 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('guest')->group(function () {
     Route::get('/', [AuthController::class, 'showLogin'])->name('home');
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
     Route::get('/forgot-password', [AuthController::class, 'showForgotPassword'])->name('password.request');
     Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->name('password.email');
     Route::get('/reset-password/{token}', [AuthController::class, 'showResetPassword'])->name('password.reset');
@@ -51,20 +50,15 @@ Route::middleware(['auth', 'case.open', 'backup.schedule'])->group(function () {
     Route::post('/notifications/{notification}/read', [CaseNotificationController::class, 'read'])->whereNumber('notification')->name('notifications.read');
     Route::post('/notifications/{notification}/open', [CaseNotificationController::class, 'open'])->whereNumber('notification')->name('notifications.open');
 
-    Route::any('/residents/{path?}', fn () => abort(404))->where('path', '.*');
     Route::resource('categories', CaseCategoryController::class);
-    Route::get('/cases/authentication', [CaseAuthenticationController::class, 'index'])->name('cases.authentication.index');
     Route::resource('cases', CaseController::class);
-    Route::post('/cases/{case}/authentication', [CaseAuthenticationController::class, 'store'])->name('cases.authentication.store');
-    Route::post('/cases/{case}/authentication/complaint', [CaseAuthenticationController::class, 'decideComplaint'])->name('cases.authentication.complaint');
     Route::get('/cases/{case}/open', [CaseController::class, 'open'])->name('cases.open');
-    Route::post('/cases/{case}/authentication/correction', [CaseAuthenticationController::class, 'correctClosedCase'])->name('cases.authentication.correction');
     Route::post('/cases/{case}/documents', [CaseDocumentController::class, 'store'])->name('cases.documents.store');
+    Route::get('/cases/{case}/document-draft', [CaseDocumentController::class, 'draft'])->name('cases.documents.draft');
     Route::scopeBindings()->group(function () {
         Route::get('/cases/{case}/documents/{document}', [CaseDocumentController::class, 'show'])->name('cases.documents.show');
         Route::post('/cases/{case}/documents/{document}/events', [CaseDocumentController::class, 'event'])->name('cases.documents.events');
         Route::post('/cases/{case}/documents/{document}/services', [CaseDocumentController::class, 'service'])->name('cases.documents.services');
-        Route::post('/cases/{case}/documents/{document}/attachments', [CaseDocumentController::class, 'attach'])->name('cases.documents.attach');
         Route::get('/cases/{case}/documents/{document}/attachments/{event}', [CaseDocumentController::class, 'scan'])->name('cases.documents.scan');
         Route::post('/cases/{case}/documents/{document}/export', [CaseDocumentController::class, 'export'])->name('cases.documents.export');
     });
@@ -76,7 +70,6 @@ Route::middleware(['auth', 'case.open', 'backup.schedule'])->group(function () {
     Route::post('/labels', [LabelController::class, 'store'])->name('labels.store');
     Route::patch('/labels/{label}', [LabelController::class, 'update'])->name('labels.update');
     Route::delete('/labels/{label}', [LabelController::class, 'destroy'])->name('labels.destroy');
-    Route::post('/cases/{case}/status', [CaseController::class, 'updateStatus'])->name('cases.status');
     Route::post('/cases/{case}/unresolved', [CaseController::class, 'markUnresolved'])->name('cases.unresolved');
     Route::post('/cases/{case}/close', [CaseController::class, 'close'])->name('cases.close');
     Route::post('/cases/{case}/assessment', [CaseController::class, 'storeAssessment'])->name('cases.assessment.store');
@@ -117,6 +110,7 @@ Route::middleware(['auth', 'case.open', 'backup.schedule'])->group(function () {
     Route::post('/maintenance/pre-update-backup', [SystemMaintenanceController::class, 'createPreUpdate'])->name('maintenance.backups.pre-update');
     Route::post('/maintenance/backups/{backup}/verify', [SystemMaintenanceController::class, 'verify'])->name('maintenance.backups.verify');
     Route::post('/maintenance/backups/{backup}/restore', [SystemMaintenanceController::class, 'restore'])->name('maintenance.backups.restore');
+    Route::post('/maintenance/integrity-check', [SystemMaintenanceController::class, 'runIntegrityCheck'])->name('maintenance.integrity-check');
     Route::post('/maintenance/settings', [SystemMaintenanceController::class, 'storeSettings'])->name('maintenance.settings.store');
     Route::post('/maintenance/external-folder', [SystemMaintenanceController::class, 'chooseExternalFolder'])->name('maintenance.external-folder');
     Route::post('/maintenance/open-backups', [SystemMaintenanceController::class, 'openLocation'])->name('maintenance.open-backups');
