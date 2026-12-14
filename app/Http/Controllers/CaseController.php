@@ -29,9 +29,10 @@ class CaseController extends Controller
     public function index(Request $request)
     {
         Gate::authorize('viewAny', CaseModel::class);
+        $request->validate(['status' => ['nullable', 'string', 'max:50']]);
         // The page opens on Active Cases. A direct search without a selected tab searches the full register,
         // while the page's own search form always carries the selected scope forward.
-        $scope = $request->has('scope') ? $request->input('scope') : ($request->filled('search') ? 'all' : 'active');
+        $scope = $request->has('scope') ? $request->input('scope') : (($request->filled('search') || $request->has('status')) ? 'all' : 'active');
         $query = CaseModel::with(['complainant', 'category', 'respondents', 'resolution', 'labels', 'mediationSessions' => fn ($q) => $q->whereNotIn('status', ['Completed', 'Cancelled'])->orderBy('scheduled_at')])
             ->when($scope !== 'all', fn ($q) => $q->whereNull('deleted_at'));
 
@@ -59,7 +60,11 @@ class CaseController extends Controller
         }
 
         if ($request->filled('status')) {
-            $query->where('status', $request->status);
+            if (in_array($request->input('status'), ['Resolved', 'Unresolved'], true)) {
+                $query->withRecordedOutcome($request->input('status'));
+            } else {
+                $query->where('status', $request->status);
+            }
         }
 
         if ($request->filled('category_id')) {
@@ -435,6 +440,9 @@ class CaseController extends Controller
                     $validated['supporting_document_path'] = $replacementPath;
                 }
                 $case->fill($validated);
+                if (array_key_exists('official_register', $validated)) {
+                    $case->official_register = array_replace($case->getOriginal('official_register') ?? [], $validated['official_register']);
+                }
                 if ($case->isDirty('complaint_date')) {
                     $case->received_at = $case->complaint_date->copy()->setTimeFromTimeString($case->received_at?->format('H:i:s') ?? '00:00:00');
                 }
@@ -478,6 +486,9 @@ class CaseController extends Controller
     private function partyRules(): array
     {
         $rules = ['requested_relief' => ['sometimes', 'nullable', 'string', 'max:50000']];
+        $rules['official_register'] = ['sometimes', 'array:receipt,nature'];
+        $rules['official_register.receipt'] = ['nullable', 'string', 'max:100'];
+        $rules['official_register.nature'] = ['nullable', Rule::in(['Criminal', 'Civil', 'Others'])];
         foreach (['complainant', 'respondent'] as $role) {
             $rules[$role.'_address'] = ['nullable', 'string', 'max:2000'];
             $rules[$role.'_capacity'] = ['nullable', 'string', 'max:255'];

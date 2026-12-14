@@ -30,9 +30,10 @@
         </div>
         <div class="md:col-span-2">
             <label for="case-complaint_description" class="mb-1 block text-sm font-medium text-slate-700">Complaint description</label>
-            <textarea id="case-complaint_description" name="complaint_description" rows="4" class="w-full rounded-xl border border-slate-300 px-3 py-2.5" required>{{ old('complaint_description') }}</textarea>
+            <textarea id="case-complaint_description" name="complaint_description" rows="4" class="case-narrative-input w-full rounded-xl border border-slate-300 px-3 py-2.5" required>{{ old('complaint_description') }}</textarea>
         </div>
         @include('cases._complaint-details')
+        @include('official-book._classification')
         <div class="md:col-span-2">
             <button type="submit" class="rounded-xl bg-[#800000] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#600000]">Submit case</button>
         </div>

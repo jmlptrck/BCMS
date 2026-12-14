@@ -9,6 +9,7 @@
 <div class="space-y-4" data-case-management>
     @component('layouts.module-header', ['title' => 'Cases'])
         @slot('actions')
+            <a href="{{ route('official-book.index') }}" class="module-header-action">Official Book of Cases</a>
             @can('create', \App\Models\CaseModel::class)
                 <a href="{{ route('cases.create') }}" class="module-header-action">Register case</a>
             @endcan
@@ -16,7 +17,7 @@
     @endcomponent
 
     <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(15rem,1fr)]"><div class="min-w-0 space-y-4">
-        <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><form method="GET" class="grid gap-3 md:grid-cols-6"><input type="hidden" name="scope" value="{{ $scope }}"><input type="text" name="search" value="{{ request('search') }}" placeholder="Search case, person, or category" class="rounded-xl border border-slate-300 px-3 py-2.5 md:col-span-3"><select name="status" aria-label="Filter by case status" class="rounded-xl border border-slate-300 px-3 py-2.5"><option value="">All statuses</option>@foreach($caseStatuses as $status => $color)<option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>@endforeach</select><select name="label_id" aria-label="Filter by label" class="rounded-xl border border-slate-300 px-3 py-2.5"><option value="">All labels</option>@foreach($labels as $label)<option value="{{ $label->id }}" @selected(request('label_id') == $label->id)>{{ $label->name }}</option>@endforeach</select><button type="submit" class="rounded-xl bg-[#800000] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#600000]">Filter</button></form></div>
+        <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><form method="GET" class="grid gap-3 md:grid-cols-6"><input type="hidden" name="scope" value="all"><input type="text" name="search" value="{{ request('search') }}" placeholder="Search case, person, or category" class="rounded-xl border border-slate-300 px-3 py-2.5 md:col-span-3"><select name="status" aria-label="Filter by case status" class="rounded-xl border border-slate-300 px-3 py-2.5"><option value="">All Statuses</option>@foreach(['Received', 'Scheduled', 'Under Mediation', 'Pending Mediation', 'Resolved', 'Unresolved'] as $status)<option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>@endforeach</select><select name="label_id" aria-label="Filter by label" class="rounded-xl border border-slate-300 px-3 py-2.5"><option value="">All labels</option>@foreach($labels as $label)<option value="{{ $label->id }}" @selected(request('label_id') == $label->id)>{{ $label->name }}</option>@endforeach</select><button type="submit" class="rounded-xl bg-[#800000] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#600000]">Filter</button></form></div>
 
         @if($canManageCases)
         <div id="bulk-toolbar" class="hidden rounded-2xl border border-rose-200 bg-white p-3 shadow-sm">

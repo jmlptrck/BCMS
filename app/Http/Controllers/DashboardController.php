@@ -13,8 +13,9 @@ class DashboardController extends Controller
 {
     public function index(Request $request): View
     {
-        $request->validate(['year' => ['nullable', 'regex:/^(all|[0-9]{4})$/']]);
+        $request->validate(['year' => ['nullable', 'regex:/^(all|[0-9]{4})$/'], 'month' => ['nullable', 'integer', 'between:1,12']]);
         $selectedYear = $request->input('year') ?: (string) now()->year;
+        $selectedMonth = $request->filled('month') ? $request->integer('month') : null;
         $registrationsByDate = CaseModel::query()
             ->selectRaw('complaint_date, COUNT(*) as total')
             ->groupBy('complaint_date')->get();
@@ -23,10 +24,14 @@ class DashboardController extends Controller
         if ($selectedYear !== 'all' && ! $availableYears->contains((int) $selectedYear)) {
             $availableYears = $availableYears->push((int) $selectedYear)->sortDesc()->values();
         }
-        $filter = fn (Builder $query): Builder => $query->when($selectedYear !== 'all', fn (Builder $query) => $query->whereYear('complaint_date', $selectedYear));
+        $periodFilter = fn (Builder $query, string $column): Builder => $query
+            ->when($selectedYear !== 'all', fn (Builder $query) => $query->whereYear($column, $selectedYear))
+            ->when($selectedMonth, fn (Builder $query) => $query->whereMonth($column, $selectedMonth));
+        $filter = fn (Builder $query): Builder => $periodFilter($query, 'complaint_date');
         $cases = $filter(CaseModel::query());
         $recentCases = (clone $cases)->with(['complainant', 'category'])->latest()->take(5)->get();
-        $upcomingHearings = MediationSession::with('case')->whereHas('case', $filter)
+        $upcomingHearings = MediationSession::with('case')
+            ->when($selectedMonth, fn (Builder $query) => $periodFilter($query->whereHas('case'), 'scheduled_at'), fn (Builder $query) => $query->whereHas('case', $filter))
             ->whereNotIn('status', ['Completed', 'Cancelled'])->where('scheduled_at', '>=', now())->orderBy('scheduled_at')->take(5)->get();
 
         $statusTotals = (clone $cases)->select('status')
@@ -52,16 +57,19 @@ class DashboardController extends Controller
             default => $case->status,
         })->map(fn ($casesInGroup) => $casesInGroup->sum('total'));
 
-        $monthlyStats = array_fill(1, 12, 0);
+        $monthlyStats = $selectedMonth ? [$selectedMonth => 0] : array_fill(1, 12, 0);
         foreach ($registrationsByDate as $registration) {
             $date = $registration->complaint_date;
-            if ($date && ($selectedYear === 'all' || (string) $date->year === $selectedYear)) {
+            if ($date && ($selectedYear === 'all' || (string) $date->year === $selectedYear) && (! $selectedMonth || $date->month === $selectedMonth)) {
                 $monthlyStats[$date->month] += $registration->total;
             }
         }
         $categoryStats = CaseCategory::withCount(['cases' => $filter])
             ->orderByDesc('cases_count')->orderBy('name')->take(5)->get();
 
-        return view('dashboard', compact('selectedYear', 'availableYears', 'recentCases', 'upcomingHearings', 'caseCounts', 'totalCaseCount', 'monthlyStats', 'categoryStats'));
+        $periodLabel = ($selectedMonth ? date('F', mktime(0, 0, 0, $selectedMonth, 1)).' · ' : '').($selectedYear === 'all' ? 'All years' : $selectedYear);
+        $chartData = ['monthlyLabels' => array_map(fn ($month) => date('M', mktime(0, 0, 0, $month, 1)), array_keys($monthlyStats)), 'monthlyValues' => array_values($monthlyStats), 'categoryLabels' => $categoryStats->pluck('name'), 'categoryValues' => $categoryStats->pluck('cases_count')];
+
+        return view('dashboard', compact('selectedYear', 'selectedMonth', 'periodLabel', 'chartData', 'availableYears', 'recentCases', 'upcomingHearings', 'caseCounts', 'totalCaseCount', 'monthlyStats', 'categoryStats'));
     }
 }

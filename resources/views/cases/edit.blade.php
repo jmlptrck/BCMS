@@ -31,12 +31,13 @@
         </div>
         <div class="md:col-span-2">
             <label for="case-complaint_description" class="mb-1 block text-sm font-medium text-slate-700">Complaint description</label>
-            <textarea id="case-complaint_description" name="complaint_description" rows="4" class="w-full rounded-xl border border-slate-300 px-3 py-2.5" required>{{ old('complaint_description', $case->complaint_description) }}</textarea>
+            <textarea id="case-complaint_description" name="complaint_description" rows="4" class="case-narrative-input w-full rounded-xl border border-slate-300 px-3 py-2.5" required>{{ old('complaint_description', $case->complaint_description) }}</textarea>
         </div>
         <label class="md:col-span-2">Incident location (optional)
             <input name="incident_location" maxlength="255" value="{{ old('incident_location', $case->incident_location) }}" class="mt-1 w-full">
         </label>
         @include('cases._complaint-details')
+        @include('official-book._classification')
         <div class="md:col-span-2">
             <label for="case-supporting_document" class="mb-1 block text-sm font-medium text-slate-700">Supporting document</label>
             <input type="file" id="case-supporting_document" name="supporting_document" class="w-full rounded-xl border border-slate-300 px-3 py-2.5">

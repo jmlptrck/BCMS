@@ -2,6 +2,9 @@
 
 @section('content')
     <div class="space-y-5">
+        @can('manageRecords', \App\Models\AnnualCasePresentation::class)
+            <div class="flex justify-end"><a href="{{ route('admin.ltia-packets.index') }}" class="rounded-lg border border-[#800000]/20 bg-white px-3 py-2 text-sm font-semibold text-[#800000]">Manage LTIA Packets</a></div>
+        @endcan
         <section class="overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-sm">
             <div class="bg-gradient-to-r from-[#4c001c] via-[#800000] to-[#a4103a] px-5 py-6 text-white sm:px-7">
                 <p class="text-xs font-bold uppercase tracking-[0.2em] text-amber-200">DILG annual preparation</p>
@@ -63,6 +66,8 @@
                         <svg aria-hidden="true" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14m-7-7h14" /></svg>
                         Build and save packet
                     </button>
+                    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="include_official_book" value="1" @checked(old('include_official_book'))>Include Official Book of Cases snapshot</label>
+                    <a class="block text-sm text-[#750B29] underline" href="{{ route('official-book.index', ['year' => $currentYear]) }}">View current Official Book of Cases</a>
                 </form>
             </section>
 

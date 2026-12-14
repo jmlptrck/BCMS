@@ -10,6 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -19,9 +20,13 @@ use RuntimeException;
 
 class ResolutionController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
     {
-        $resolutions = Resolution::with(['case.complainant', 'recorder'])->latest()->paginate(12);
+        Gate::authorize('viewAny', CaseModel::class);
+        $filters = $request->validate(['search' => ['nullable', 'string', 'max:255'], 'outcome' => ['nullable', Rule::in(['Resolved', 'Unresolved'])]]);
+        $resolutions = Resolution::whereHas('case', fn ($query) => $query->when($filters['search'] ?? null, fn ($query, $search) => $query->where(fn ($query) => $query->where('case_number', 'like', '%'.$search.'%')->orWhere('title', 'like', '%'.$search.'%'))))
+            ->when($filters['outcome'] ?? null, fn ($query, $outcome) => $query->where('successful_settlement', $outcome === 'Resolved'))
+            ->with(['case.complainant', 'recorder'])->latest()->orderByDesc('id')->paginate(12)->withQueryString();
 
         return view('resolutions.index', compact('resolutions'));
     }

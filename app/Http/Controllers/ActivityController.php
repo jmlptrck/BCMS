@@ -39,6 +39,7 @@ class ActivityController extends Controller
         CaseUpdate::COMPLAINT_ACCEPTED => 'Complaint accepted',
         CaseUpdate::COMPLAINT_REJECTED => 'Complaint rejected',
         'administration' => 'Administration',
+        'case_deleted' => 'Case deletion', 'case_restored' => 'Case restoration',
     ];
 
     /**
@@ -48,6 +49,7 @@ class ActivityController extends Controller
      */
     private const CASE_EVENTS = [
         'created' => ['Complaint registered' => ['maroon']],
+        'case_deleted' => ['Case soft-deleted' => ['red']], 'case_restored' => ['Deleted case restored' => ['green']],
         'status' => ['Case status changed' => ['purple']],
         'hearing' => [
             'Hearing cancelled' => ['red', ['Hearing activity recorded: Cancelled.%', 'Hearing status updated to Cancelled.%', 'Mediation session scheduled for % was cancelled;%']],
@@ -190,7 +192,7 @@ class ActivityController extends Controller
                     'description' => $activity->description,
                     'tone' => $caseEvents[$activity->type][$activity->description][0] ?? 'gray',
                     'case_number' => $activity->case_number,
-                    'case_url' => $activity->case_id ? route('cases.open', $activity->case_id, absolute: false) : null,
+                    'case_url' => in_array($activity->type, ['case_deleted', 'case_restored'], true) ? route('admin.cases.index', ['tab' => $activity->type === 'case_deleted' ? 'deleted' : 'active'], absolute: false) : ($activity->case_id ? route('cases.open', $activity->case_id, absolute: false) : null),
                     'actor' => $activity->actor,
                     'date' => $date->toDateString(),
                     'day' => match (true) {
@@ -215,7 +217,7 @@ class ActivityController extends Controller
         $query = CaseUpdate::query()->toBase()
             ->join('cases', 'cases.id', '=', 'case_updates.case_id')
             ->leftJoin('users', 'users.id', '=', 'case_updates.user_id')
-            ->whereNull('cases.deleted_at')
+            ->where(fn (Builder $query) => $query->whereNull('cases.deleted_at')->orWhereIn('case_updates.type', ['case_deleted', 'case_restored']))
             ->whereNotNull('case_updates.created_at')
             ->whereIn('case_updates.type', array_keys($events))
             ->select('case_updates.id', 'case_updates.created_at', 'case_updates.type', 'cases.case_number', 'case_updates.case_id')
@@ -281,7 +283,7 @@ class ActivityController extends Controller
         $cursor = Cursor::fromEncoded($encoded);
         $parameters = $cursor?->toArray() ?? [];
         if (! is_string($parameters['created_at'] ?? null)
-            || ! in_array($parameters['source'] ?? null, [0, 1], true)
+            || ! in_array($parameters['source'] ?? null, [0, 1, 2], true)
             || ! is_int($parameters['id'] ?? null)
             || ($parameters['_pointsToNextItems'] ?? null) !== true) {
             throw ValidationException::withMessages(['cursor' => 'The activity page cursor is invalid.']);

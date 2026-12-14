@@ -60,7 +60,7 @@ class CaseCategoryController extends Controller
             abort(403);
         }
 
-        if ($category->cases()->exists()) {
+        if ($category->cases()->withTrashed()->exists()) {
             return redirect()->route('categories.index')
                 ->with('error', 'This category is linked to complaint records and cannot be deleted.');
         }

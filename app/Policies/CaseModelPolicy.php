@@ -7,6 +7,21 @@ use App\Models\User;
 
 class CaseModelPolicy
 {
+    public function manageRecords(User $user): bool
+    {
+        return $user->status === 'Active' && $user->hasRole('Administrator');
+    }
+
+    public function delete(User $user, CaseModel $case): bool
+    {
+        return $this->manageRecords($user);
+    }
+
+    public function restore(User $user, CaseModel $case): bool
+    {
+        return $this->manageRecords($user);
+    }
+
     public function viewAny(User $user): bool
     {
         return $user->canAccess('view_cases') || $user->canAccess('manage_cases')

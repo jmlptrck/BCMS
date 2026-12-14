@@ -3,11 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\AnnualCasePresentation;
+use App\Services\AnnualPacketDocuments;
 use App\Services\BuildAnnualCasePresentation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class AnnualCasePresentationController extends Controller
@@ -33,6 +36,7 @@ class AnnualCasePresentationController extends Controller
             'assessment_year' => ['required', 'integer', 'min:2000', 'max:'.now()->year],
             'title' => ['nullable', 'string', 'max:160'],
             'performance_highlights' => ['nullable', 'string', 'max:10000'],
+            'include_official_book' => ['sometimes', 'boolean'],
         ]);
 
         $year = (int) $data['assessment_year'];
@@ -40,12 +44,25 @@ class AnnualCasePresentationController extends Controller
             'assessment_year' => $year,
             'title' => filled($data['title'] ?? null) ? $data['title'] : 'LTIA Annual Case Presentation — '.$year,
             'performance_highlights' => $data['performance_highlights'] ?? null,
-            'snapshot' => $builder->forYear($year),
+            'snapshot' => $builder->forYear($year, $request->boolean('include_official_book')),
             'prepared_by' => $request->user()->id,
         ]));
 
         return redirect()->route('annual-presentations.show', $presentation)
             ->with('success', 'The annual presentation packet has been saved. Its case records are a snapshot from the time it was created.');
+    }
+
+    public function document(Request $request, AnnualCasePresentation $presentation, int $caseIndex, int $documentIndex, AnnualPacketDocuments $documents): Response
+    {
+        $data = $request->validate(['document_language' => ['sometimes', Rule::in(['en', 'ceb'])]]);
+        $packet = $presentation->snapshot;
+        $case = $packet['cases'][$caseIndex] ?? null;
+        abort_unless(is_array($case), 404);
+        $catalog = $documents->catalog($case);
+        abort_unless(isset($catalog[$documentIndex]), 404);
+
+        return response($documents->preview($case, $packet, $catalog[$documentIndex], $data['document_language'] ?? 'en'))
+            ->header('Content-Type', 'text/html; charset=UTF-8')->header('Cache-Control', 'no-store, private');
     }
 
     public function show(Request $request, AnnualCasePresentation $presentation): View

@@ -11,8 +11,10 @@ use App\Models\MediationSession;
 use App\Models\Resident;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class HearingControllerTest extends TestCase
@@ -572,6 +574,31 @@ class HearingControllerTest extends TestCase
 
         $this->assertArrayNotHasKey('documents', $calendarHearings[$hearing->id]);
         $this->assertStringNotContainsString('Hearing calendar respondent', $response->getContent());
+    }
+
+    #[TestWith([0])]
+    #[TestWith([1])]
+    #[TestWith([60])]
+    public function test_calendar_serializes_all_schedules_and_the_configured_timezone(int $count): void
+    {
+        config(['barangay.timezone' => 'Asia/Manila']);
+        for ($index = 0; $index < $count; $index++) {
+            $case = $this->createCase('Scheduled');
+            $case->mediationSessions()->create(['title' => 'Scheduled hearing '.$index, 'hearing_type' => $index % 2 ? 'Conciliation' : 'Mediation', 'scheduled_at' => Carbon::parse('2026-12-01 09:00:00')->addDays($index), 'status' => 'Scheduled']);
+        }
+        $response = $this->actingAs($this->administrator())->get(route('hearings.index'))->assertOk()
+            ->assertSee('data-timezone="Asia/Manila"', false)
+            ->assertSee('id="hearing-sidebar-list"', false)
+            ->assertDontSee('hearing-location');
+        preg_match('~<script id="hearing-calendar-data" type="application/json">(.+?)</script>~s', $response->getContent(), $matches);
+        $hearings = collect(json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR));
+        $this->assertCount($count, $hearings);
+        $this->assertCount($count, $hearings->unique('case_id'));
+        $this->assertSame($hearings->pluck('scheduled_at')->sort()->values()->all(), $hearings->pluck('scheduled_at')->all());
+        if ($count > 0) {
+            $this->assertSame('2026-12-01', $hearings->first()['date']);
+            $this->assertSame('Hearing test category', $hearings->first()['category']);
+        }
     }
 
     private function administrator(): User

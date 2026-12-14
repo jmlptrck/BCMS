@@ -10,19 +10,20 @@ use Illuminate\Support\Facades\DB;
 
 class BuildAnnualCasePresentation
 {
+    public function __construct(private OfficialBookOfCases $officialBook) {}
+
     /**
      * Build a point-in-time copy of the case records for an LTIA presentation packet.
      *
      * @return array<string, mixed>
      */
-    public function forYear(int $year): array
+    public function forYear(int $year, bool $includeOfficialBook = false): array
     {
         $cases = CaseModel::query()
-            ->withTrashed()
             ->whereYear('complaint_date', $year)
             ->with([
                 'category',
-                'certificates:id,case_id,template_snapshot,status,prepared_at',
+                'certificates:id,case_id,template_snapshot,rendered_text,status,prepared_at,eligibility_verified,eligibility_verified_at',
                 'creator',
                 'complainant:id,full_name',
                 'respondents:id,full_name',
@@ -31,7 +32,7 @@ class BuildAnnualCasePresentation
                 'resolution',
                 'outcomes',
                 'referrals',
-                'documents:id,case_id,hearing_id,party_id,type,revision,status,snapshot,created_at',
+                'documents:id,case_id,hearing_id,party_id,type,revision,status,snapshot,html,created_at',
                 'updates.user',
             ])
             ->orderBy('complaint_date')
@@ -48,7 +49,7 @@ class BuildAnnualCasePresentation
         }
         $categories = collect($records)->countBy('category')->sortKeys()->all();
 
-        return [
+        $snapshot = [
             'assessment_year' => $year,
             'generated_at' => now()->toIso8601String(),
             'barangay' => [
@@ -64,6 +65,11 @@ class BuildAnnualCasePresentation
             ],
             'cases' => $records,
         ];
+        if ($includeOfficialBook) {
+            $snapshot['official_book'] = $this->officialBook->records(['year' => $year])->all();
+        }
+
+        return $snapshot;
     }
 
     /**
@@ -132,6 +138,13 @@ class BuildAnnualCasePresentation
                 ])
                 ->values(),
             'service_attempts' => $serviceAttempts->values(),
+            'certificate_eligibility' => collect(CfaEligibilityService::TYPES)->map(fn ($label, $type) => app(CfaEligibilityService::class)->review($case, $type))->all(),
+            'certificate_reviews' => $case->certificates->map(function ($certificate): array {
+                $metadata = json_decode((string) $certificate->template_snapshot, true) ?? [];
+
+                return ['type' => $metadata['certificate_type'] ?? 'unsuccessful_conciliation', 'verified' => $certificate->eligibility_verified && $certificate->eligibility_verified_at !== null,
+                    'verified_at' => $certificate->eligibility_verified_at?->toIso8601String(), 'basis_details' => $metadata['basis_details'] ?? ''];
+            })->values()->all(),
             'certificate_forms' => $this->certificateForms($case),
             'applicable_documents' => $this->applicableDocuments($case, $serviceAttempts),
             'documents' => $case->documents
@@ -142,6 +155,8 @@ class BuildAnnualCasePresentation
                     'revision' => $document->revision,
                     'revision_series' => $document->revisionSeriesKey(),
                     'recipient' => $document->snapshot['recipient'] ?? null,
+                    'hearing_id' => $document->hearing_id, 'party_id' => $document->party_id,
+                    'captured_html' => base64_encode(gzdeflate($document->html)),
                     'hearing_at' => $document->snapshot['hearing_at'] ?? null,
                     'status' => $document->status,
                     'prepared_at' => $document->created_at?->toIso8601String(),
@@ -177,6 +192,7 @@ class BuildAnnualCasePresentation
             $forms[$type] = [
                 'type' => $type, 'label' => CfaEligibilityService::TYPES[$type] ?? $type, 'kind' => 'certificate', 'status' => $certificate->status, 'id' => $certificate->id,
                 'prepared_at' => $certificate->prepared_at?->toIso8601String(),
+                'captured_html' => base64_encode(gzdeflate(view('cases.certificates.document', ['case' => $case, 'caseCertificate' => $certificate, 'paperSize' => 'A4', 'templateApproved' => (bool) ($metadata['template_approved'] ?? false)])->render())),
             ];
         }
 
@@ -191,10 +207,13 @@ class BuildAnnualCasePresentation
         $add = function (string $type, string $label, ?int $hearingId = null, ?int $partyId = null, ?int $serviceId = null, ?string $recipient = null) use (&$items, $existing, $case): void {
             $key = CaseDocument::seriesKey($type, $hearingId, $partyId, $serviceId);
             $prepared = $existing->first(fn ($document) => $document->revisionSeriesKey() === $key);
-            $items[$key] = ['type' => $type, 'label' => $label, 'kind' => 'document', 'status' => $prepared?->status ?? 'Not Prepared', 'id' => $prepared?->id, 'revision' => $prepared?->revision, 'prepared_at' => $prepared?->created_at?->toIso8601String(), 'recipient' => $recipient];
+            $items[$key] = ['type' => $type, 'label' => $label, 'kind' => 'document', 'status' => $prepared?->status ?? 'Not Prepared', 'id' => $prepared?->id, 'revision' => $prepared?->revision, 'prepared_at' => $prepared?->created_at?->toIso8601String(), 'recipient' => $recipient, 'hearing_id' => $hearingId, 'party_id' => $partyId, 'service_id' => $serviceId];
+            if ($prepared) {
+                $items[$key]['captured_html'] = base64_encode(gzdeflate($prepared->html));
+            }
             if (! $prepared) {
                 $party = $case->parties->firstWhere('full_name', $recipient);
-                $items[$key]['draft_payload'] = base64_encode(gzdeflate(json_encode(app(CaseDocumentDrafts::class)->payload($case, $type, array_filter(['hearing_id' => $hearingId, 'party_id' => $party?->id])), JSON_THROW_ON_ERROR)));
+                $items[$key]['draft_payload'] = base64_encode(gzdeflate(json_encode(app(CaseDocumentDrafts::class)->payload($case, $type, array_filter(['hearing_id' => $hearingId, 'party_id' => $partyId ?? $party?->id, 'service_id' => $serviceId])), JSON_THROW_ON_ERROR)));
             }
         };
 
@@ -228,7 +247,7 @@ class BuildAnnualCasePresentation
         }
         foreach ($existing as $document) {
             $key = $document->revisionSeriesKey();
-            $items[$key] ??= ['type' => $document->type, 'label' => CaseDocumentService::TYPES[$document->type] ?? ucfirst(str_replace('_', ' ', $document->type)), 'kind' => 'document', 'status' => $document->status, 'id' => $document->id, 'revision' => $document->revision, 'prepared_at' => $document->created_at?->toIso8601String(), 'recipient' => $document->snapshot['recipient'] ?? null];
+            $items[$key] ??= ['type' => $document->type, 'label' => CaseDocumentService::TYPES[$document->type] ?? ucfirst(str_replace('_', ' ', $document->type)), 'kind' => 'document', 'status' => $document->status, 'id' => $document->id, 'revision' => $document->revision, 'prepared_at' => $document->created_at?->toIso8601String(), 'recipient' => $document->snapshot['recipient'] ?? null, 'hearing_id' => $document->hearing_id, 'party_id' => $document->party_id, 'service_id' => $document->snapshot['service']['id'] ?? null, 'captured_html' => base64_encode(gzdeflate($document->html))];
         }
 
         return array_values($items);
@@ -251,8 +270,13 @@ class BuildAnnualCasePresentation
             }
             foreach ($names as $nameIndex => $name) {
                 $entry = ['role' => $role, 'name' => $name];
+                $matchingParty = $activeParties->first(fn ($party) => ($party->full_name ?: $party->resident?->full_name) === $name);
+                if ($matchingParty) {
+                    $entry['address'] = $matchingParty->address;
+                    $entry['id'] = $matchingParty->id;
+                }
                 if (isset($activeParties[$nameIndex]) && filled($activeParties[$nameIndex]->full_name ?: $activeParties[$nameIndex]->resident?->full_name)) {
-                    $entry['id'] = $activeParties[$nameIndex]->id;
+                    $entry['id'] ??= $activeParties[$nameIndex]->id;
                 }
                 $parties[] = $entry;
             }

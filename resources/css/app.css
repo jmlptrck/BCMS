@@ -1,5 +1,16 @@
 @import 'tailwindcss';
 
+.book-snapshot table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.book-snapshot td, .book-snapshot th { border: 1px solid #cbd5e1; padding: 0.4rem; overflow-wrap: anywhere; }
+.book-snapshot h2 { margin-block: 1rem; font-weight: 700; }
+@media print {
+    @page official-book { size: A3 landscape; margin: 12mm; }
+    .book-snapshot .book-print-part { page: official-book; }
+    .book-snapshot .book-print-part + .book-print-part { break-before: page; }
+    .book-snapshot thead { display: table-header-group; }
+    .ltia-packet .book-snapshot th:first-child, .ltia-packet .book-snapshot th:nth-child(2) { width: auto; }
+}
+
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
@@ -106,6 +117,7 @@
     }
     select { padding-inline-end: 1.6rem; }
     textarea { min-height: 5rem; resize: vertical; }
+    textarea.case-narrative-input { height: 7rem; min-height: 7rem; resize: none; overflow-y: auto; }
     :is(input, textarea)::placeholder { color: #64748b; opacity: 1; }
     :is(input, select, textarea):focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
     :is(input, textarea)[readonly] { background-color: #f1f5f9; color: #334155; border-style: dashed; }
@@ -306,7 +318,7 @@ html:has(.activity-drawer:modal, .confirmation-dialog:modal) { overflow: hidden;
     grid-template-areas: 'scheduled' 'calendar' 'details';
     gap: 16px;
     width: 100%;
-    align-items: stretch;
+    align-items: start;
 }
 
 .scheduled-cases-panel {
@@ -334,6 +346,7 @@ html:has(.activity-drawer:modal, .confirmation-dialog:modal) { overflow: hidden;
 .scheduled-hearing-card {
     min-width: 0;
     min-height: 84px;
+    width: 100%;
     padding: 10px;
     text-align: left;
     border: 1px solid color-mix(in srgb, var(--hearing-color) 34%, white);
@@ -363,11 +376,36 @@ html:has(.activity-drawer:modal, .confirmation-dialog:modal) { overflow: hidden;
     outline-offset: 2px;
 }
 
-@container (min-width: 280px) {
-    .hearing-card-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+#hearing-sidebar-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 1fr;
+    align-items: stretch;
+    max-height: clamp(14rem, 48dvh, 32rem);
+    overflow-y: auto;
+    overflow-x: hidden;
 }
+
+#hearing-sidebar-list .scheduled-hearing-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 8rem;
+    padding: 0.75rem;
+    border-radius: 0.75rem;
+}
+
+#hearing-sidebar-list .scheduled-hearing-card:not(.is-selected) {
+    background: #fff;
+}
+
+#hearing-sidebar-list .scheduled-hearing-status {
+    margin-top: auto;
+    padding-top: 0.5rem;
+}
+
+.calendar-panel { align-self: start; }
+
+#hearing-calendar-grid { grid-auto-rows: 6.5rem; }
+.calendar-day-cell { height: 6.5rem; overflow: hidden; }
 
 @media (min-width: 1024px) {
     .hearing-calendar-layout {
@@ -425,3 +463,74 @@ details > summary::-webkit-details-marker {
         animation: none;
     }
 }
+
+/* Calendar presentation only; scheduling and offline holiday data are unchanged. */
+.calendar-panel {
+    --calendar-accent: #750B29;
+    --calendar-border: #E5E7EB;
+    --calendar-weekday: #FFFFFF;
+    --calendar-weekend: #FAF7F0;
+    --calendar-holiday: #FFF1F2;
+    --calendar-red: #B91C1C;
+}
+
+.calendar-weekday-headers {
+    background: #F8F9FB;
+    color: #4B5563;
+    border-bottom: 1px solid var(--calendar-border);
+}
+.calendar-weekday-headers > div { background: transparent; }
+.calendar-weekday-headers > :first-child,
+.calendar-weekday-headers > :last-child { color: var(--calendar-red); }
+
+#hearing-calendar-grid {
+    border: 1px solid var(--calendar-border);
+    border-radius: 0.625rem;
+    overflow: hidden;
+}
+.calendar-day-cell {
+    container-type: inline-size;
+    background: var(--calendar-weekday);
+    border-color: var(--calendar-border);
+}
+.calendar-day-cell:nth-child(7n + 1),
+.calendar-day-cell:nth-child(7n) { background: var(--calendar-weekend); }
+.calendar-day-cell.is-holiday { background: var(--calendar-holiday); }
+.calendar-day-cell:nth-child(7n) { border-right: 0; }
+.calendar-day-cell:nth-last-child(-n + 7) { border-bottom: 0; }
+.calendar-day-cell:focus-visible { outline: 2px solid var(--calendar-accent); outline-offset: -2px; }
+.calendar-date-heading { display: flex; align-items: center; gap: 3px; min-width: 0; height: 1.5rem; }
+.calendar-date-number {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    color: #374151;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+.calendar-day-cell:nth-child(7n + 1) .calendar-date-number,
+.calendar-day-cell:nth-child(7n) .calendar-date-number,
+.calendar-day-cell.is-holiday .calendar-date-number { color: var(--calendar-red); }
+.calendar-day-cell.is-today:not(.is-selected-date) .calendar-date-number { box-shadow: 0 0 0 1px var(--calendar-accent); }
+.calendar-day-cell.is-selected-date .calendar-date-number { background: var(--calendar-accent); color: #fff; }
+
+.calendar-holiday-marker { display: inline-flex; align-items: center; gap: 3px; min-width: 0; color: var(--calendar-red); }
+.calendar-holiday-marker svg { width: 0.625rem; height: 0.625rem; flex-shrink: 0; }
+.calendar-holiday-name { display: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; font-weight: 600; }
+@container (min-width: 82px) { .calendar-holiday-name { display: inline; } }
+.calendar-hearing-indicator {
+    background: color-mix(in srgb, var(--calendar-event-color) 9%, white);
+    color: color-mix(in srgb, var(--calendar-event-color) 75%, #111827);
+    border-radius: 0.25rem;
+}
+.calendar-visual-legend { display: flex; flex-wrap: wrap; gap: 0.5rem 0.875rem; padding: 0.625rem 0.75rem; color: #6b7280; font-size: 10px; }
+.calendar-visual-legend > span { display: inline-flex; align-items: center; gap: 0.25rem; }
+.calendar-legend-swatch { width: 0.625rem; height: 0.625rem; border: 1px solid var(--calendar-border); border-radius: 2px; }
+.calendar-legend-weekday { background: var(--calendar-weekday); }
+.calendar-legend-weekend { background: var(--calendar-weekend); }
+.calendar-legend-holiday { background: var(--calendar-holiday); }
+.calendar-legend-selected { background: var(--calendar-accent); border-color: var(--calendar-accent); border-radius: 50%; }

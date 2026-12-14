@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'timezone' => env('BARANGAY_TIMEZONE', 'Asia/Manila'),
     'name' => env('BARANGAY_NAME', 'Barangay Justice'),
     'address' => env('BARANGAY_ADDRESS', 'Barangay Hall, Local Government Unit'),
     'contact' => env('BARANGAY_CONTACT', '(63) 910-0000'),

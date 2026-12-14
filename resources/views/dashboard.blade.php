@@ -1,21 +1,28 @@
 @extends('layouts.app')
 
 @section('content')
-<div class="flex flex-col gap-4">
+<div class="flex flex-col gap-4" data-dashboard>
     @component('layouts.module-header', ['title' => 'Dashboard'])
         @slot('actions')
-            <form method="GET" class="flex items-center gap-2">
+            <form method="GET" class="flex flex-wrap items-center gap-2" data-dashboard-filters>
                 <label for="dashboard-year" class="text-sm font-medium text-white">Year</label>
-                <select id="dashboard-year" name="year" onchange="this.form.submit()" class="rounded-xl border border-white/30 bg-white px-3 py-2 text-sm text-slate-900">
+                <select id="dashboard-year" name="year" class="rounded-xl border border-white/30 bg-white px-3 py-2 text-sm text-slate-900">
                     <option value="all" @selected($selectedYear === 'all')>All Years</option>
                     @foreach($availableYears as $year)
                         <option value="{{ $year }}" @selected((string) $year === $selectedYear)>{{ $year }}</option>
                     @endforeach
                 </select>
+                <label for="dashboard-month" class="text-sm font-medium text-white">Month</label>
+                <select id="dashboard-month" name="month" class="rounded-xl border border-white/30 bg-white px-3 py-2 text-sm text-slate-900">
+                    <option value="">All Months</option>
+                    @foreach(range(1, 12) as $month)<option value="{{ $month }}" @selected($selectedMonth === $month)>{{ date('F', mktime(0, 0, 0, $month, 1)) }}</option>@endforeach
+                </select>
                 <noscript><button type="submit" class="rounded-lg border border-white/40 px-3 py-2 text-sm font-semibold text-white">Apply</button></noscript>
             </form>
         @endslot
     @endcomponent
+
+    <p class="text-sm font-semibold text-slate-600">Current status of cases filed during {{ $periodLabel }}</p>
 
     <dl class="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
         @foreach([
@@ -41,7 +48,7 @@
     </dl>
 
     @if($totalCaseCount === 0)
-        <p role="status" class="px-1 text-sm text-slate-600">No cases registered for the selected year.</p>
+        <p role="status" class="px-1 text-sm text-slate-600">No cases registered for the selected {{ $selectedMonth ? 'month and year' : 'year' }}.</p>
     @endif
 
     <div class="grid gap-4 lg:grid-cols-2">
@@ -74,6 +81,7 @@
     <div class="grid gap-4 lg:grid-cols-3">
         <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <h2 class="mb-3 text-lg font-semibold text-slate-900">Upcoming hearings</h2>
+            <p class="mb-3 text-xs text-slate-500">{{ $selectedMonth ? 'Hearings scheduled during the selected period.' : 'For cases filed during the selected year range.' }}</p>
             <div class="space-y-2">
                 @forelse($upcomingHearings as $hearing)
                     <div class="rounded-xl border border-slate-200 px-3 py-2">
@@ -111,26 +119,6 @@
             </div>
         </div>
     </div>
+<script type="application/json" id="dashboard-chart-data">@json($chartData)</script>
 </div>
-@endsection
-
-@php
-    $monthlyLabels = array_map(function ($key) {
-        return date('M', mktime(0, 0, 0, $key, 1));
-    }, array_keys($monthlyStats));
-    $monthlyValues = array_values($monthlyStats);
-    $categoryLabels = $categoryStats->pluck('name')->toArray();
-    $categoryValues = $categoryStats->pluck('cases_count')->toArray();
-    $chartData = [
-        'monthlyLabels' => $monthlyLabels,
-        'monthlyValues' => $monthlyValues,
-        'categoryLabels' => $categoryLabels,
-        'categoryValues' => $categoryValues,
-    ];
-@endphp
-
-@section('scripts')
-<script type="application/json" id="dashboard-chart-data">
-    @json($chartData)
-</script>
 @endsection

@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\ActivityController;
+use App\Http\Controllers\AdminCaseController;
+use App\Http\Controllers\AdminLtiaPacketController;
 use App\Http\Controllers\AnnualCasePresentationController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CaseCategoryController;
@@ -13,6 +15,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentTemplateController;
 use App\Http\Controllers\HearingController;
 use App\Http\Controllers\LabelController;
+use App\Http\Controllers\OfficialBookController;
 use App\Http\Controllers\ResolutionController;
 use App\Http\Controllers\SettingController;
 use App\Http\Controllers\SystemMaintenanceController;
@@ -37,6 +40,7 @@ Route::middleware(['auth', 'case.open', 'backup.schedule'])->group(function () {
         ->name('account.switch');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::middleware('can:manage-ltia-presentations')->group(function () {
+        Route::get('/annual-presentations/{presentation}/documents/{caseIndex}/{documentIndex}', [AnnualCasePresentationController::class, 'document'])->whereNumber(['presentation', 'caseIndex', 'documentIndex'])->name('annual-presentations.documents.show');
         Route::get('/annual-presentations', [AnnualCasePresentationController::class, 'index'])->name('annual-presentations.index');
         Route::post('/annual-presentations', [AnnualCasePresentationController::class, 'store'])->name('annual-presentations.store');
         Route::get('/annual-presentations/{presentation}', [AnnualCasePresentationController::class, 'show'])
@@ -51,7 +55,17 @@ Route::middleware(['auth', 'case.open', 'backup.schedule'])->group(function () {
     Route::post('/notifications/{notification}/open', [CaseNotificationController::class, 'open'])->whereNumber('notification')->name('notifications.open');
 
     Route::resource('categories', CaseCategoryController::class);
+    Route::get('/manage-ltia-packets', [AdminLtiaPacketController::class, 'index'])->name('admin.ltia-packets.index');
+    Route::delete('/manage-ltia-packets/{managedPacket}', [AdminLtiaPacketController::class, 'destroy'])->withTrashed()->name('admin.ltia-packets.destroy');
+    Route::post('/manage-ltia-packets/{managedPacket}/restore', [AdminLtiaPacketController::class, 'restore'])->withTrashed()->name('admin.ltia-packets.restore');
+    Route::get('/manage-cases', [AdminCaseController::class, 'index'])->name('admin.cases.index');
+    Route::delete('/manage-cases/{managedCase}', [AdminCaseController::class, 'destroy'])->withTrashed()->name('admin.cases.destroy');
+    Route::post('/manage-cases/{managedCase}/restore', [AdminCaseController::class, 'restore'])->withTrashed()->name('admin.cases.restore');
     Route::resource('cases', CaseController::class);
+    Route::get('/official-book', [OfficialBookController::class, 'index'])->name('official-book.index');
+    Route::get('/official-book/export', [OfficialBookController::class, 'export'])->name('official-book.export');
+    Route::get('/official-book/{registerCase}', [OfficialBookController::class, 'show'])->whereNumber('registerCase')->name('official-book.show');
+    Route::put('/official-book/{registerCase}', [OfficialBookController::class, 'update'])->whereNumber('registerCase')->name('official-book.update');
     Route::get('/cases/{case}/open', [CaseController::class, 'open'])->name('cases.open');
     Route::post('/cases/{case}/documents', [CaseDocumentController::class, 'store'])->name('cases.documents.store');
     Route::get('/cases/{case}/document-draft', [CaseDocumentController::class, 'draft'])->name('cases.documents.draft');

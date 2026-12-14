@@ -132,7 +132,7 @@ class CaseControllerTest extends TestCase
         ]));
 
         $response->assertOk()
-            ->assertSee('All statuses')
+            ->assertSee('All Statuses')
             ->assertSee('name="status"', false)
             ->assertSee('Settled status test case')
             ->assertDontSee($receivedCase->title)

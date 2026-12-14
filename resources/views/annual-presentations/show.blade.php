@@ -26,6 +26,7 @@
             .ltia-packet details::details-content { display: block; content-visibility: visible; }
             .ltia-packet p { orphans: 2; widows: 2; }
             .ltia-packet .inline-flex { display: inline; }
+            .ltia-packet .case-detail-summary, .ltia-packet .case-detail-pair { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
             body { background: white !important; color: #172033 !important; }
             #app-topbar, .print-hidden { display: none !important; }
             main, main > div { max-width: none !important; padding: 0 !important; }
@@ -41,8 +42,14 @@
         }
     </style>
 
-    <div class="ltia-packet space-y-5 wrap-anywhere">
+    <div class="ltia-packet space-y-5 wrap-anywhere" data-document-workspace>
+        <dialog data-draft-dialog class="print-hidden m-auto h-[90vh] w-[min(70rem,96vw)] rounded-xl bg-white p-3 shadow-xl backdrop:bg-slate-900/40">
+            <div class="flex flex-wrap items-center gap-2 pb-3"><h3 data-draft-heading class="mr-auto text-sm font-semibold">Saved packet preview</h3><select data-draft-instance aria-label="Document instance" class="max-w-56 text-xs"></select><select data-draft-language aria-label="Draft language" class="text-xs"><option value="en">English</option><option value="ceb">Cebuano</option></select><button type="button" data-draft-print class="rounded-lg bg-[#800000] px-3 py-1 text-xs text-white">Print</button><button type="button" data-document-close class="rounded-lg border px-3 py-1 text-xs">Close</button></div>
+            <iframe data-draft-frame title="Saved LTIA document preview" class="h-[calc(100%_-_4rem)] min-h-96 w-full border" sandbox="allow-same-origin allow-modals"></iframe>
+        </dialog>
+
         <div class="print-hidden flex flex-wrap items-center justify-between gap-3">
+            <a href="{{ route('official-book.index', ['year' => $presentation->assessment_year]) }}" class="rounded-lg border bg-white px-3 py-2 text-sm">View current year's Official Book</a>
             <a href="{{ route('annual-presentations.index') }}" class="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-rose-300 hover:bg-rose-50 hover:text-[#800000]">
                 <svg aria-hidden="true" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6M9 12h11" /></svg>
                 All packets
@@ -167,15 +174,21 @@
         @endunless
         <div id="case-details"></div>
         @foreach($detailCases as $case)
-            @php($visibleHistory = collect($case['history'])->reject(fn ($event) => ! auth()->user()->hasRole('Administrator') && str_contains(strtolower($event['action']), ' revision '))->values())
-            @php($visibleDocuments = collect($case['documents']))
+            @php
+$visibleHistory = collect($case['history'])->reject(fn ($event) => ! auth()->user()->hasRole('Administrator') && str_contains(strtolower($event['action']), ' revision '))->values();
+@endphp
+            @php
+$visibleDocuments = collect($case['documents']);
+@endphp
             @unless(auth()->user()->hasRole('Administrator'))
-                @php($visibleDocuments = $visibleDocuments->sortByDesc('revision')->unique(fn ($document) => $document['revision_series'] ?? $document['type'])->sortBy(fn ($document) => $document['type'])->values())
+                @php
+$visibleDocuments = $visibleDocuments->sortByDesc('revision')->unique(fn ($document) => $document['revision_series'] ?? $document['type'])->sortBy(fn ($document) => $document['type'])->values();
+@endphp
             @endunless
             <article class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm print-page-break print-shadow-none print-border">
                 <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rose-100 bg-rose-50/60 px-5 py-4">
                     <div class="flex min-w-0 items-start gap-3">
-                        <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-[#800000] text-xs font-bold text-white">{{ str_pad((string) ($offset + $loop->iteration), 2, '0', STR_PAD_LEFT) }}</span>
+                        <span data-packet-case-number class="grid size-10 shrink-0 place-items-center rounded-xl bg-[#800000] text-xs font-bold text-white">{{ str_pad((string) ($printPacket ? $loop->iteration : $casePosition), 2, '0', STR_PAD_LEFT) }}</span>
                         <div class="min-w-0">
                             <p class="text-xs font-bold uppercase tracking-[0.14em] text-[#800000]">{{ $case['case_number'] }}</p>
                             <h3 class="mt-0.5 text-lg font-bold leading-snug text-slate-900">{{ $case['title'] }}</h3>
@@ -186,26 +199,32 @@
                 </div>
 
                 <div class="space-y-5 p-5">
-                    <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <section class="case-detail-summary grid gap-3 sm:grid-cols-2">
                         @foreach([
                             ['label' => 'Registered by', 'value' => $case['registered_by']],
-                            ['label' => 'Approval', 'value' => $case['approval_status']],
                             ['label' => 'Incident date', 'value' => $case['incident_date'] ? date('M d, Y', strtotime($case['incident_date'])) : 'Not recorded'],
-                            ['label' => 'Incident location', 'value' => $case['incident_location'] ?: 'Not recorded'],
                         ] as $detail)
                             <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3"><p class="text-xs font-semibold uppercase tracking-wide text-slate-500">{{ $detail['label'] }}</p><p class="mt-1 text-sm font-semibold text-slate-900">{{ $detail['value'] }}</p></div>
                         @endforeach
-                        <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2">
+                        <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                             <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">First recorded hearing</p>
                             <p class="mt-1 text-sm font-semibold text-slate-900">{{ $case['first_recorded_hearing_at'] ? date('M d, Y g:i A', strtotime($case['first_recorded_hearing_at'])) : 'No hearing recorded' }}</p>
                             <p class="mt-1 text-xs text-slate-500">This is the first hearing in BCMS and may not be the official initial-confrontation date.</p>
                         </div>
+                        @php
+                            $latestRecordedHearing = collect($case['hearings'] ?? [])->pluck('date')->filter()->sort()->last();
+                        @endphp
+                        <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                            <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Latest recorded hearing</p>
+                            <p class="mt-1 text-sm font-semibold text-slate-900">{{ $latestRecordedHearing ? date('M d, Y g:i A', strtotime($latestRecordedHearing)) : 'No hearing recorded' }}</p>
+                            <p class="mt-1 text-xs text-slate-500">Latest hearing entry in this snapshot; this does not confirm the final hearing.</p>
+                        </div>
                         @if($case['closed_at'])
-                            <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2"><p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Closed</p><p class="mt-1 text-sm font-semibold text-slate-900">{{ date('M d, Y g:i A', strtotime($case['closed_at'])) }}</p></div>
+                            <p class="text-xs text-slate-500 sm:col-span-2">Closed {{ date('M d, Y g:i A', strtotime($case['closed_at'])) }}</p>
                         @endif
                     </section>
 
-                    <div class="grid gap-4 lg:grid-cols-2">
+                    <div class="case-detail-pair grid gap-3 sm:grid-cols-2">
                         <section class="rounded-xl border border-slate-200 p-4">
                             <h4 class="text-sm font-bold text-slate-900">Parties</h4>
                             @if(count($case['parties']))
@@ -277,27 +296,34 @@
 
                     @if(auth()->user()->hasRole('Administrator') || auth()->user()->hasRole('Barangay Secretary'))
                         <section>
-                            <div class="flex flex-wrap items-center justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">Prepared documents</h4><a class="print-hidden text-xs font-semibold text-[#800000] underline" href="{{ route('cases.show', $case['case_id']) }}">Open live case record</a></div>
-                            @php($applicableDocuments = collect($case['applicable_documents'] ?? []))
-                            @if(!array_key_exists('applicable_documents', $case))
-                                @php($applicableDocuments = collect($case['documents'] ?? [])->sortByDesc('revision')->unique(fn ($document) => $document['revision_series'] ?? $document['type'])->map(fn ($document) => [...$document, 'label' => \App\Services\CaseDocumentService::TYPES[$document['type']] ?? ucfirst(str_replace('_', ' ', $document['type'])), 'kind' => 'document']))
-                            @endif
-                            @if($applicableDocuments->isNotEmpty())
-                                <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                                    @foreach($applicableDocuments as $document)
-                                        <section data-snapshot-document class="flex min-w-0 flex-col rounded-lg border border-slate-200 p-2">
-                                        <div class="flex flex-wrap items-center justify-between gap-2 p-2 text-sm"><span><strong>{{ $document['label'] }}</strong><span class="ml-2 text-xs text-slate-500">{{ $document['status'] }}@if(!empty($document['prepared_at'])) · {{ date('M d, Y', strtotime($document['prepared_at'])) }}@endif</span>@if(!empty($document['recipient']))<span class="ml-2 text-xs text-slate-500">{{ $document['recipient'] }}</span>@endif</span>
-                                            @if(!empty($document['id']) && ($document['kind'] ?? 'document') === 'document')<a class="print-hidden text-xs font-semibold text-[#800000] underline" href="{{ route('cases.documents.show', [$case['case_id'], $document['id']]) }}">Open document</a>@elseif(!empty($document['id']) && ($document['kind'] ?? '') === 'certificate')<a class="print-hidden text-xs font-semibold text-[#800000] underline" href="{{ route('cases.certificates.show', [$case['case_id'], $document['id']]) }}">Open document</a>@endif
+                            <div class="flex flex-wrap items-center justify-between gap-2"><h4 class="text-sm font-bold text-slate-900">Prepared documents and drafts</h4><a class="print-hidden text-xs font-semibold text-[#800000] underline" href="{{ route('cases.show', $case['case_id']) }}">Open live case record</a></div>
+                            @php
+                                $packetCaseIndex = $printPacket ? $loop->index : $casePosition - 1;
+                                $applicableDocuments = collect(app(\App\Services\AnnualPacketDocuments::class)->catalog($case));
+                            @endphp
+                            @foreach(['Applicable Documents' => false, 'Historical Documents' => true] as $groupLabel => $historicalGroup)
+                            @if($applicableDocuments->where('historical', $historicalGroup)->isNotEmpty())
+                            <h5 class="mt-3 text-sm font-semibold text-slate-700">{{ $groupLabel }}</h5>
+                            @if($historicalGroup)<p class="mt-1 text-xs text-slate-500">Saved documents retained from other proceedings; not currently applicable.</p>@endif
+                            <div class="mt-2 grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                                @foreach($applicableDocuments->where('historical', $historicalGroup) as $documentIndex => $document)
+                                    <section data-snapshot-document class="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-3">
+                                        <h5 class="text-sm font-semibold">{{ $document['label'] }}</h5>
+                                        @if(in_array($document['type'], ['notice', 'conciliation_notice'], true))<p class="mt-1 text-xs text-slate-500">{{ $document['type'] === 'notice' ? 'KP Form 8' : 'KP Form 12' }}</p>@endif
+                                        <span class="mt-2 text-xs font-medium text-slate-600">{{ $document['status'] === 'Not Prepared' ? 'Not Prepared - '.((in_array($document['type'], ['notice', 'conciliation_notice', 'summons', 'return'], true) && empty($document['hearing_id'])) || ($document['kind'] ?? '') === 'certificate' || ($document['type'] === 'settlement' && empty($case['resolution']['settlement_agreement'])) ? 'Awaiting Information' : 'Auto-filled Draft') : $document['status'] }}</span>
+                                        @if(!empty($document['recipient']))<p class="mt-1 text-xs text-slate-500">{{ $document['recipient'] }}</p>@endif
+                                        @if(!empty($document['hearing_id']))<p class="mt-1 text-xs text-slate-500">Hearing #{{ $document['hearing_id'] }}</p>@endif
+                                        @if(!empty($document['service_id']))<p class="mt-1 text-xs text-slate-500">Service attempt #{{ $document['service_id'] }}</p>@endif
+                                        <div class="print-hidden mt-auto flex flex-wrap gap-2 pt-4">
+                                            <button type="button" class="rounded-lg border border-[#800000]/20 px-2 py-1 text-xs font-semibold text-[#800000]" data-draft-preview data-draft-fixed-language="{{ !empty($document['captured_html']) ? '1' : '0' }}" data-draft-title="Saved packet document" data-draft-urls="{{ json_encode([['label' => $document['recipient'] ?? 'Saved packet information', 'url' => route('annual-presentations.documents.show', [$presentation, $packetCaseIndex, $documentIndex])]]) }}">Preview</button>
+                                            <button type="button" class="rounded-lg bg-[#800000] px-2 py-1 text-xs font-semibold text-white" data-draft-fixed-language="{{ !empty($document['captured_html']) ? '1' : '0' }}" data-packet-print="{{ route('annual-presentations.documents.show', [$presentation, $packetCaseIndex, $documentIndex]) }}">Print</button>
+                                            @if(!empty($document['id']) && ($document['kind'] ?? 'document') === 'document')<a class="text-xs text-slate-500 underline" href="{{ route('cases.documents.show', [$case['case_id'], $document['id']]) }}">Open document (live record)</a>@endif
                                         </div>
-                                        @if(!$printPacket && (!empty($document['preview_html']) || !empty($document['preview_compressed']) || !empty($document['draft_payload'])))
-                                            <details class="p-2 text-xs print-hidden"><summary class="cursor-pointer font-semibold text-[#800000]">Preview unprepared form</summary><p class="my-2 text-slate-500">Not Prepared. For review only; no document has been issued or saved.</p><iframe sandbox title="{{ $document['label'] }} ? unprepared preview" class="h-96 w-full border border-slate-200 bg-white" srcdoc="{{ !empty($document['draft_payload']) ? app(\App\Services\CaseDocumentDrafts::class)->renderPayload($document['type'], json_decode(gzinflate(base64_decode($document['draft_payload'])), true, flags: JSON_THROW_ON_ERROR)) : ($document['preview_html'] ?? gzinflate(base64_decode($document['preview_compressed']))) }}"></iframe></details>
-                                        @endif
-                                        </section>
-                                    @endforeach
-                                </div>
-                            @else
-                                <p class="mt-2 text-sm text-slate-500">No generated case documents are recorded.</p>
+                                    </section>
+                                @endforeach
+                            </div>
                             @endif
+                            @endforeach
                         </section>
                     @endif
 
@@ -317,10 +343,18 @@
 
         <aside class="flex gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950 print-avoid-break print-shadow-none">
             <svg aria-hidden="true" class="mt-0.5 size-5 shrink-0 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 2.5 17.4A1.8 1.8 0 0 0 4 20h16a1.8 1.8 0 0 0 1.5-2.6L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
-            <div><h2 class="font-bold">Check supporting evidence before the meeting</h2><p class="mt-1">The current DILG checklist may require official forms, a Lupon profile, meeting minutes and attendance, photos, proof of settlement compliance, transmittal letters, or other attachments. BCMS does not separately track settlement execution or compliance dates. Confirm the current list with your DILG office; this packet does not claim the submission is complete.</p></div>
+            <div><h2 class="font-bold">Check supporting evidence before the meeting</h2><p class="mt-1">The current DILG checklist may require official forms, a Lupon profile, meeting minutes and attendance, photos, proof of settlement compliance, transmittal letters, or other attachments. The Official Book of Cases can record confirmed execution and compliance events when included; verify the supporting evidence separately. Confirm the current list with your DILG office; this packet does not claim the submission is complete.</p></div>
         </aside>
 
         <footer class="border-t border-slate-200 py-3 text-center text-xs text-slate-500">BCMS saved presentation snapshot &middot; Confidential case records &middot; Confirm current DILG requirements before submission</footer>
+        @if(array_key_exists('official_book', $snapshot))
+            <details class="rounded-xl border bg-white p-4 print-page-break" @if($printPacket) open @endif>
+                <summary class="cursor-pointer font-semibold">Saved Official Book of Cases snapshot</summary>
+                <div class="book-snapshot overflow-x-auto text-xs">
+                    @include('official-book._print-tables', ['entries' => $snapshot['official_book'], 'period' => 'Assessment year '.$presentation->assessment_year])
+                </div>
+            </details>
+        @endif
     </div>
     @if($printPacket)
         <script>window.addEventListener('load', () => window.print(), { once: true });</script>

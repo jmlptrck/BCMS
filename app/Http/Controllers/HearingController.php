@@ -21,7 +21,7 @@ class HearingController extends Controller
 
     public function index(CaseStatusService $statusService, CaseProcedureTimeline $procedureTimeline)
     {
-        $hearings = MediationSession::with(['case.complainant', 'case.category', 'case.respondents', 'case.parties', 'case.resolution', 'case.outcomes', 'members'])
+        $hearings = MediationSession::whereHas('case')->with(['case.complainant', 'case.category', 'case.respondents', 'case.parties', 'case.resolution', 'case.outcomes', 'members'])
             ->orderBy('scheduled_at')
             ->get();
         $cases = $hearings->pluck('case')->filter()->unique('id')->values();

@@ -11,8 +11,11 @@ use App\Models\MediationSession;
 use App\Models\Resident;
 use App\Models\Resolution;
 use App\Models\User;
+use App\Services\AnnualPacketDocuments;
 use App\Services\BuildAnnualCasePresentation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class AnnualCasePresentationTest extends TestCase
@@ -307,6 +310,160 @@ class AnnualCasePresentationTest extends TestCase
             ->assertDontSee(route('cases.documents.show', [$case, $older]), false);
         self::assertSame(1, substr_count($response->getContent(), 'Reklamo'));
         self::assertSame($beforeCount, CaseDocument::query()->count());
+    }
+
+    public function test_applicable_packet_previews_use_saved_data_and_preserve_prepared_content_without_writes(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 13));
+        $user = User::factory()->create(['role' => 'Barangay Secretary', 'status' => 'Active']);
+        $case = $this->createCase('SNAPSHOT-1', '2026-04-10', 'Saved case title');
+        $case->documents()->create(['type' => 'reklamo', 'revision' => 1, 'status' => 'Issued', 'snapshot' => [], 'html' => '<p>Original saved complaint content</p>']);
+        $this->actingAs($user)->post(route('annual-presentations.store'), ['assessment_year' => 2026])->assertRedirect();
+        $packet = AnnualCasePresentation::sole();
+        $raw = $packet->getRawOriginal('snapshot');
+        $case->update(['title' => 'LIVE TITLE MUST NOT APPEAR', 'complaint_description' => 'LIVE PRIVATE CHANGES']);
+        $case->documents()->where('type', 'reklamo')->update(['html' => '<p>Live changed content</p>']);
+        $catalog = app(AnnualPacketDocuments::class)->catalog($packet->snapshot['cases'][0]);
+        $this->assertCount(1, $catalog);
+        foreach ($catalog as $index => $document) {
+            $response = $this->get(route('annual-presentations.documents.show', [$packet, 0, $index]))->assertOk()->assertDontSee('LIVE PRIVATE CHANGES')->assertDontSee('LIVE TITLE MUST NOT APPEAR');
+            if ($document['type'] === 'reklamo') {
+                $response->assertSee('Original saved complaint content')->assertDontSee('Live changed content');
+            } else {
+                $response->assertSee('AUTO-FILLED DRAFT');
+                $this->get(route('annual-presentations.documents.show', [$packet, 0, $index, 'document_language' => 'ceb']))->assertOk();
+            }
+        }
+        $this->assertSame($raw, $packet->fresh()->getRawOriginal('snapshot'));
+        $this->assertDatabaseCount('case_documents', 1);
+        $this->assertDatabaseCount('case_certificates', 0);
+        $this->assertDatabaseCount('summons_services', 0);
+        $this->get(route('annual-presentations.documents.show', [$packet, 99, 0]))->assertNotFound();
+        $this->get(route('annual-presentations.documents.show', [$packet, 0, 99]))->assertNotFound();
+        $this->get(route('annual-presentations.documents.show', [$packet, 0, 0, 'document_language' => 'fil']))->assertSessionHasErrors('document_language');
+        $this->actingAs(User::factory()->create(['role' => 'Lupon Member', 'status' => 'Active']))->get(route('annual-presentations.documents.show', [$packet, 0, 0]))->assertForbidden();
+    }
+
+    public function test_legacy_packets_only_show_provable_stages_using_captured_fields(): void
+    {
+        $user = User::factory()->create(['role' => 'Administrator', 'status' => 'Active']);
+        $case = $this->createCase('LEGACY-DRAFT-1', '2026-04-10', 'Legacy captured title');
+        $snapshot = app(BuildAnnualCasePresentation::class)->forYear(2026);
+        unset($snapshot['cases'][0]['applicable_documents'], $snapshot['cases'][0]['certificate_forms']);
+        $snapshot['cases'][0]['documents'] = [['id' => 999, 'type' => 'reklamo', 'revision' => 1, 'status' => 'Prepared']];
+        $packet = AnnualCasePresentation::create(['assessment_year' => 2026, 'title' => 'Legacy packet', 'snapshot' => $snapshot, 'prepared_by' => $user->id]);
+        $raw = $packet->getRawOriginal('snapshot');
+        $case->update(['title' => 'Current live title']);
+        $catalog = app(AnnualPacketDocuments::class)->catalog($snapshot['cases'][0]);
+        $this->assertCount(1, $catalog);
+        foreach ($catalog as $index => $document) {
+            $response = $this->actingAs($user)->get(route('annual-presentations.documents.show', [$packet, 0, $index]))->assertOk()->assertDontSee('Current live title');
+            if ($document['type'] === 'reklamo') {
+                $response->assertSee('Saved original content was not captured');
+            }
+        }
+        $this->assertSame($raw, $packet->fresh()->getRawOriginal('snapshot'));
+        $this->assertDatabaseCount('case_documents', 0);
+    }
+
+    public function test_packet_keeps_recipient_hearing_and_service_attempt_instances_separate(): void
+    {
+        $user = User::factory()->create(['role' => 'Administrator', 'status' => 'Active']);
+        $case = $this->createCase('MULTI-1', '2026-04-10', 'Multiple recipients');
+        $firstParty = $case->parties()->create(['role' => 'respondent', 'full_name' => 'First captured respondent', 'address' => 'Captured address', 'active' => true]);
+        $case->parties()->create(['role' => 'respondent', 'full_name' => 'Second captured respondent', 'active' => true]);
+        $firstHearing = $case->mediationSessions()->create(['title' => 'First', 'hearing_type' => 'Mediation', 'scheduled_at' => '2026-04-12 09:00:00', 'status' => 'Scheduled']);
+        $case->mediationSessions()->create(['title' => 'Second', 'hearing_type' => 'Conciliation', 'scheduled_at' => '2026-04-18 10:00:00', 'status' => 'Scheduled']);
+        foreach ([1, 2] as $revision) {
+            $summons = $case->documents()->create(['type' => 'summons', 'hearing_id' => $firstHearing->id, 'party_id' => $firstParty->id, 'revision' => $revision, 'status' => 'Issued', 'snapshot' => ['recipient' => $firstParty->full_name], 'html' => '<p>Saved summons '.$revision.'</p>']);
+        }
+        foreach (['First officer', 'Second officer'] as $officer) {
+            DB::table('summons_services')->insert(['case_id' => $case->id, 'case_document_id' => $summons->id, 'hearing_id' => $firstHearing->id, 'party_id' => $firstParty->id, 'status' => 'Completed', 'method' => 'personal', 'attempted_at' => '2026-04-11 09:00:00', 'officer' => $officer]);
+        }
+        $packet = AnnualCasePresentation::create(['assessment_year' => 2026, 'title' => 'Multiple contexts', 'snapshot' => app(BuildAnnualCasePresentation::class)->forYear(2026), 'prepared_by' => $user->id]);
+        $catalog = collect(app(AnnualPacketDocuments::class)->catalog($packet->snapshot['cases'][0]));
+        $this->assertCount(4, $catalog->where('type', 'summons'));
+        $this->assertCount(6, $catalog->where('type', 'return'));
+        $this->assertSame(2, $catalog->where('type', 'summons')->where('id', $summons->id)->sole()['revision']);
+        foreach ($catalog->where('type', 'return')->filter(fn ($document) => ! empty($document['service_id'])) as $index => $document) {
+            $this->actingAs($user)->get(route('annual-presentations.documents.show', [$packet, 0, $index]))->assertOk()->assertSee($document['service_id'] === 1 ? 'First officer' : 'Second officer');
+        }
+        $this->assertDatabaseCount('case_documents', 2);
+        $this->assertDatabaseCount('summons_services', 2);
+    }
+
+    #[TestWith(['registered'])]
+    #[TestWith(['mediation'])]
+    #[TestWith(['mediation-settled'])]
+    #[TestWith(['conciliation'])]
+    #[TestWith(['conciliation-settled'])]
+    #[TestWith(['unsuccessful-conciliation'])]
+    #[TestWith(['repudiated'])]
+    #[TestWith(['no-show-unreviewed'])]
+    #[TestWith(['no-show-reviewed'])]
+    #[TestWith(['unresolved-status-only'])]
+    public function test_packet_visibility_follows_captured_proceedings_instead_of_document_preparation(string $stage): void
+    {
+        $user = User::factory()->create(['role' => 'Administrator', 'status' => 'Active']);
+        $case = $this->createCase('STAGE-1', '2026-04-10', 'Stage case');
+        $case->parties()->create(['role' => 'respondent', 'full_name' => 'Captured respondent', 'active' => true]);
+        $expected = ['reklamo'];
+        if (! in_array($stage, ['registered', 'unresolved-status-only'], true)) {
+            $case->mediationSessions()->create(['title' => 'Mediation', 'hearing_type' => 'Mediation', 'scheduled_at' => '2026-04-12 09:00:00', 'status' => 'Completed']);
+            $expected = [...$expected, 'notice', 'summons', 'return'];
+        }
+        if (in_array($stage, ['conciliation', 'conciliation-settled', 'unsuccessful-conciliation', 'no-show-unreviewed', 'no-show-reviewed'], true)) {
+            $case->mediationSessions()->create(['title' => 'Conciliation', 'hearing_type' => 'Conciliation', 'scheduled_at' => '2026-04-19 09:00:00', 'status' => str_starts_with($stage, 'no-show') ? 'No-show' : 'Completed']);
+            $case->update(['status' => 'Under Conciliation']);
+            $expected[] = 'conciliation_notice';
+        }
+        if (in_array($stage, ['mediation-settled', 'conciliation-settled', 'repudiated'], true)) {
+            $case->resolution()->create(['successful_settlement' => true, 'settlement_agreement' => 'Captured agreement', 'final_resolution' => 'Settled', 'settlement_date' => '2026-04-20']);
+            $expected[] = 'settlement';
+        }
+        if ($stage === 'unsuccessful-conciliation') {
+            $case->outcomes()->create(['outcome_date' => '2026-04-20', 'reason' => 'No agreement after conciliation']);
+            $expected[] = 'unsuccessful_conciliation';
+        }
+        if (in_array($stage, ['repudiated', 'no-show-reviewed'], true)) {
+            $type = $stage === 'repudiated' ? 'repudiated_settlement' : 'respondent_nonappearance';
+            $case->certificates()->create(['status' => 'Eligibility Reviewed', 'eligibility_verified' => true, 'eligibility_verified_at' => now(), 'eligibility_verified_by' => $user->id,
+                'template_snapshot' => json_encode(['certificate_type' => $type, 'basis_details' => 'Authorized review of the recorded procedural facts.']), 'rendered_text' => '']);
+            $expected[] = $type;
+        }
+        if ($stage === 'unresolved-status-only') {
+            $case->update(['status' => 'Unresolved', 'case_outcome' => 'Unresolved']);
+        }
+        $case->updates()->create(['type' => 'note', 'message' => 'Execution may be considered in future; no proceeding initiated.']);
+        $snapshot = app(BuildAnnualCasePresentation::class)->forYear(2026);
+        $packet = AnnualCasePresentation::create(['assessment_year' => 2026, 'title' => 'Stage packet', 'snapshot' => $snapshot, 'prepared_by' => $user->id]);
+        $raw = $packet->getRawOriginal('snapshot');
+        $catalog = collect(app(AnnualPacketDocuments::class)->catalog($snapshot['cases'][0]));
+        $this->assertEqualsCanonicalizing($expected, $catalog->where('historical', false)->pluck('type')->unique()->values()->all());
+        $this->assertCount(0, $catalog->where('historical', true));
+        foreach ($catalog as $index => $document) {
+            $this->actingAs($user)->get(route('annual-presentations.documents.show', [$packet, 0, $index]))->assertOk()->assertSee('AUTO-FILLED DRAFT');
+        }
+        $case->update(['status' => 'Received']);
+        $this->get(route('annual-presentations.show', [$packet, 'print' => 1]))->assertOk();
+        $this->assertSame($raw, $packet->fresh()->getRawOriginal('snapshot'));
+        $this->assertDatabaseCount('case_documents', 0);
+    }
+
+    public function test_cancelled_hearing_documents_are_preserved_in_history_and_remain_previewable(): void
+    {
+        $user = User::factory()->create(['role' => 'Administrator', 'status' => 'Active']);
+        $case = $this->createCase('CANCELLED-1', '2026-04-10', 'Rescheduled case');
+        $cancelled = $case->mediationSessions()->create(['title' => 'Cancelled conciliation', 'hearing_type' => 'Conciliation', 'scheduled_at' => '2026-04-12 09:00:00', 'status' => 'Cancelled']);
+        $case->documents()->create(['type' => 'conciliation_notice', 'hearing_id' => $cancelled->id, 'revision' => 1, 'status' => 'Issued', 'snapshot' => [], 'html' => '<p>Historical conciliation notice</p>']);
+        $packet = AnnualCasePresentation::create(['assessment_year' => 2026, 'title' => 'Cancelled hearing packet', 'snapshot' => app(BuildAnnualCasePresentation::class)->forYear(2026), 'prepared_by' => $user->id]);
+        $catalog = collect(app(AnnualPacketDocuments::class)->catalog($packet->snapshot['cases'][0]));
+        $this->assertSame(['reklamo'], $catalog->where('historical', false)->pluck('type')->all());
+        $historical = $catalog->where('historical', true);
+        $this->assertCount(1, $historical);
+        $this->actingAs($user)->get(route('annual-presentations.documents.show', [$packet, 0, $historical->keys()->first()]))->assertOk()->assertSee('Historical conciliation notice');
+        $this->get(route('annual-presentations.show', $packet))->assertOk()->assertSee('Historical Documents');
+        $this->assertDatabaseCount('case_documents', 1);
     }
 
     private function createCase(string $caseNumber, string $complaintDate, string $title): CaseModel

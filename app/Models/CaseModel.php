@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -47,6 +48,7 @@ class CaseModel extends Model
         'closed_at',
         'closed_by',
         'closure_reason',
+        'official_register',
     ];
 
     protected $casts = [
@@ -57,6 +59,7 @@ class CaseModel extends Model
         'closed_at' => 'datetime',
         'approval_reviewed_at' => 'datetime',
         'approval_checklist' => 'array',
+        'official_register' => 'array',
     ];
 
     protected $attributes = [
@@ -218,6 +221,20 @@ class CaseModel extends Model
         }
 
         return null;
+    }
+
+    public function scopeWithRecordedOutcome(Builder $query, string $outcome): Builder
+    {
+        if ($outcome === 'Resolved') {
+            return $query->where(fn (Builder $q) => $q->whereHas('resolution', fn (Builder $r) => $r->where('successful_settlement', true))
+                ->orWhereIn('case_outcome', ['Settled', 'Resolved'])->orWhereIn('status', ['Settled', 'Resolved']));
+        }
+
+        return $query->whereDoesntHave('resolution', fn (Builder $r) => $r->where('successful_settlement', true))
+            ->where(fn (Builder $q) => $q->whereNull('case_outcome')->orWhereNotIn('case_outcome', ['Settled', 'Resolved']))
+            ->where(fn (Builder $q) => $q->whereNull('status')->orWhereNotIn('status', ['Settled', 'Resolved']))
+            ->where(fn (Builder $q) => $q->whereHas('resolution', fn (Builder $r) => $r->where('successful_settlement', false))
+                ->orWhere('case_outcome', 'Unresolved')->orWhere('status', 'Unresolved')->orWhereHas('outcomes'));
     }
 
     public function getStatusColorAttribute(): string

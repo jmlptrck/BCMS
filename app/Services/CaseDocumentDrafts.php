@@ -90,6 +90,7 @@ class CaseDocumentDrafts
         $snapshot = $this->snapshot($case, $type, $context, $language);
         if (isset(CaseDocumentService::TYPES[$type])) {
             $snapshot['wording'] = app(CaseDocumentWording::class)->resolve($type, $language);
+            $snapshot['wording_ceb'] = app(CaseDocumentWording::class)->resolve($type, 'ceb');
 
         } else {
             $eligibility = app(CfaEligibilityService::class);

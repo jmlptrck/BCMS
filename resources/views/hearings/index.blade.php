@@ -10,10 +10,12 @@
         @foreach(['Received' => '#64748B', 'Scheduled' => '#2563EB', 'Ongoing' => '#D97706', 'Resolved' => '#16A34A', 'Unresolved' => '#DC2626', 'Referred' => '#9333EA', 'Closed' => '#374151'] as $label => $color)
             <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-full" style="background:{{ $color }}"></span>{{ $label }}</span>
         @endforeach
+        <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-full border border-red-300 bg-red-100"></span>Holiday</span>
     </div>
-    <div class="hearing-calendar-layout">
+    <p id="calendar-holiday-coverage" class="text-xs text-slate-500" aria-live="polite"></p>
+    <div class="hearing-calendar-layout" data-timezone="{{ config('barangay.timezone') }}">
         <div class="scheduled-cases-panel min-h-0 space-y-4">
-            <section class="flex min-h-0 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Scheduled hearings">
+            <section class="scheduled-cases-section flex min-h-0 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Scheduled hearings">
                 <div class="flex items-center justify-between gap-2">
                     <h2 class="font-bold text-slate-900">Scheduled cases</h2>
                     <span id="calendar-sidebar-count" class="text-xs text-slate-500"></span>
@@ -25,7 +27,7 @@
                         <button type="button" data-hearing-filter="{{ $filter }}" class="rounded-full border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-[#800000] hover:text-[#800000]">{{ $label }}</button>
                     @endforeach
                 </div>
-                <div id="hearing-sidebar-list" class="hearing-card-grid mt-3 grid max-h-[48vh] min-h-0 auto-rows-max gap-2 overflow-y-auto pr-1"></div>
+                <div id="hearing-sidebar-list" class="hearing-card-grid mt-3 grid min-h-0 auto-rows-max gap-2 overflow-y-auto pr-1"></div>
             </section>
             <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-labelledby="resolved-hearings-title">
                 <div class="flex items-center justify-between gap-2">
@@ -62,12 +64,18 @@
                     </div>
                 </div>
             </div>
-            <div class="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-[11px] font-bold uppercase tracking-wide text-slate-500">
+            <div class="calendar-weekday-headers grid grid-cols-7 text-center text-[11px] font-semibold uppercase tracking-wide">
                 @foreach(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as $weekday)
                     <div class="px-1 py-2">{{ $weekday }}</div>
                 @endforeach
             </div>
             <div id="hearing-calendar-grid" class="grid grid-cols-7"></div>
+            <div class="calendar-visual-legend" aria-label="Calendar colors">
+                <span><i aria-hidden="true" class="calendar-legend-swatch calendar-legend-weekday"></i>Weekdays</span>
+                <span><i aria-hidden="true" class="calendar-legend-swatch calendar-legend-weekend"></i>Weekends</span>
+                <span><i aria-hidden="true" class="calendar-legend-swatch calendar-legend-holiday"></i>Holidays</span>
+                <span><i aria-hidden="true" class="calendar-legend-swatch calendar-legend-selected"></i>Selected date</span>
+            </div>
         </section>
 
         <aside class="hearing-details-panel min-h-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Selected hearing details">
@@ -75,6 +83,7 @@
                 <h2 class="font-bold text-slate-900">Hearing details</h2>
                 <span id="calendar-selected-date" class="text-xs text-slate-500"></span>
             </div>
+            <p id="calendar-selected-holidays" hidden class="mt-2 text-xs font-medium text-red-700" aria-live="polite"></p>
             <div id="calendar-hearing-details" class="mt-4 border-t border-slate-200 pt-4"></div>
             <details class="mt-4 border-t border-slate-200 pt-3">
                 <summary class="cursor-pointer text-xs font-semibold text-slate-600">All hearings on selected date</summary>
@@ -135,5 +144,6 @@
         ];
     })->values();
 @endphp
+<script id="hearing-holiday-data" type="application/json">@json(config('hearing_holidays'))</script>
 <script id="hearing-calendar-data" type="application/json">@json($calendarHearings)</script>
 @endsection

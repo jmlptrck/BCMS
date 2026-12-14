@@ -30,6 +30,9 @@ class EnsureCaseIsOpen
                 ?? $request->route('certificate')
                 ?? $request->route('document');
             $case = $resource && method_exists($resource, 'case') ? $resource->case : null;
+            if ($resource && ! $case && isset($resource->case_id)) {
+                abort_if(CaseModel::onlyTrashed()->whereKey($resource->case_id)->exists(), 404);
+            }
         }
         if (! $case && in_array($routeName, ['hearings.create', 'hearings.store', 'resolutions.create', 'resolutions.store'], true)) {
             $caseId = $request->input('case_id', $request->query('case_id'));
